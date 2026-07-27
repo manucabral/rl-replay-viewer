@@ -1,0 +1,303 @@
+import type {
+  ReplayAnalysisDataset,
+  ReplayAnalysisTrack,
+} from "./binaryMotion";
+
+export type RotationRole = "first" | "second" | "third";
+export type RotationFindingKind =
+  | "no_last_man"
+  | "crowding"
+  | "rotation_cut";
+
+export interface RotationRoleSegment {
+  playerId: string;
+  playerName: string;
+  team: 0 | 1;
+  role: RotationRole;
+  start: number;
+  end: number;
+}
+
+export interface RotationFinding {
+  id: string;
+  time: number;
+  team: 0 | 1;
+  kind: RotationFindingKind;
+  severity: "medium" | "high";
+  playerIds: string[];
+  label: string;
+  detail: string;
+}
+
+export interface PlayerRotationSummary {
+  playerId: string;
+  playerName: string;
+  team: 0 | 1;
+  firstSeconds: number;
+  secondSeconds: number;
+  thirdSeconds: number;
+  transitions: number;
+}
+
+export interface RotationAnalysis {
+  version: 1;
+  sampleInterval: number;
+  segments: RotationRoleSegment[];
+  findings: RotationFinding[];
+  players: PlayerRotationSummary[];
+}
+
+export const EMPTY_ROTATION_ANALYSIS: RotationAnalysis = {
+  version: 1,
+  sampleInterval: 0.4,
+  segments: [],
+  findings: [],
+  players: [],
+};
+
+interface Cursor {
+  track: ReplayAnalysisTrack;
+  base: number;
+}
+
+function moveCursor(cursor: Cursor, time: number): number {
+  const { samples, stride } = cursor.track;
+  while (
+    cursor.base + stride < samples.length &&
+    samples[cursor.base + stride] <= time
+  ) {
+    cursor.base += stride;
+  }
+  return cursor.base;
+}
+
+export function analyzeRotations(
+  dataset: ReplayAnalysisDataset,
+  attackDirection: { blue: 1 | -1; orange: 1 | -1 },
+): RotationAnalysis {
+  const interval = 0.4;
+  const cursors = dataset.players.map<Cursor>((track) => ({ track, base: 0 }));
+  const open = new Map<string, RotationRoleSegment>();
+  const segments: RotationRoleSegment[] = [];
+  const findings: RotationFinding[] = [];
+  const summaries = new Map<string, PlayerRotationSummary>(
+    dataset.players.map((track) => [
+      track.id,
+      {
+        playerId: track.id,
+        playerName: track.name,
+        team: track.team === 1 ? 1 : 0,
+        firstSeconds: 0,
+        secondSeconds: 0,
+        thirdSeconds: 0,
+        transitions: 0,
+      },
+    ]),
+  );
+  const lastFinding = new Map<string, number>();
+  const conditionSince = new Map<string, number>();
+  let ballBase = 0;
+
+  const pushFinding = (
+    kind: RotationFindingKind,
+    time: number,
+    team: 0 | 1,
+    players: Cursor[],
+    label: string,
+    detail: string,
+    severity: "medium" | "high",
+  ) => {
+    const key = `${kind}-${team}`;
+    const cooldown =
+      kind === "crowding" ? 30 : kind === "rotation_cut" ? 35 : 35;
+    const previous = lastFinding.get(key) ?? Number.NEGATIVE_INFINITY;
+    if (time - previous < cooldown) return;
+    lastFinding.set(key, time);
+    findings.push({
+      id: `rotation-${kind}-${team}-${time.toFixed(1)}`,
+      time,
+      team,
+      kind,
+      severity,
+      playerIds: players.map((player) => player.track.id),
+      label,
+      detail,
+    });
+  };
+  const sustained = (
+    key: string,
+    condition: boolean,
+    time: number,
+    minimumSeconds: number,
+  ) => {
+    if (!condition) {
+      conditionSince.delete(key);
+      return false;
+    }
+    const since = conditionSince.get(key);
+    if (since === undefined) {
+      conditionSince.set(key, time);
+      return false;
+    }
+    return time - since >= minimumSeconds;
+  };
+
+  for (let time = 0; time <= dataset.duration; time += interval) {
+    while (
+      ballBase + dataset.ballStride < dataset.ball.length &&
+      dataset.ball[ballBase + dataset.ballStride] <= time
+    ) {
+      ballBase += dataset.ballStride;
+    }
+    const bx = dataset.ball[ballBase + 1] || 0;
+    const bz = dataset.ball[ballBase + 3] || 0;
+    const ballSpeed = dataset.ball[ballBase + 4] || 0;
+    const staticKickoff =
+      Math.hypot(bx, bz) < 260 && ballSpeed < 220;
+    for (const team of [0, 1] as const) {
+      const direction =
+        team === 0 ? attackDirection.blue : attackDirection.orange;
+      const positions = cursors
+        .filter((cursor) => cursor.track.team === team)
+        .map((cursor) => {
+          const base = moveCursor(cursor, time);
+          const x = cursor.track.samples[base + 1] || 0;
+          const z = cursor.track.samples[base + 3] || 0;
+          return {
+            cursor,
+            x,
+            z,
+            ballDistance: Math.hypot(x - bx, z - bz),
+            attackProgress: z * direction,
+          };
+        })
+        .sort((left, right) => left.ballDistance - right.ballDistance);
+      if (!positions.length) continue;
+      const roles = new Map<string, RotationRole>();
+      roles.set(positions[0].cursor.track.id, "first");
+      const remaining = positions.slice(1).sort(
+        (left, right) => right.attackProgress - left.attackProgress,
+      );
+      if (remaining.length === 1) {
+        roles.set(remaining[0].cursor.track.id, "third");
+      } else if (remaining.length >= 2) {
+        roles.set(remaining[0].cursor.track.id, "second");
+        for (const position of remaining.slice(1)) {
+          roles.set(position.cursor.track.id, "third");
+        }
+      }
+
+      for (const position of positions) {
+        const role = roles.get(position.cursor.track.id) ?? "third";
+        const previous = open.get(position.cursor.track.id);
+        if (!previous || previous.role !== role) {
+          if (previous) {
+            previous.end = time;
+            segments.push(previous);
+            summaries.get(position.cursor.track.id)!.transitions += 1;
+            if (
+              previous.role === "third" &&
+              role === "first" &&
+              previous.end - previous.start < 2.5 &&
+              position.ballDistance < 1600
+            ) {
+              pushFinding(
+                "rotation_cut",
+                time,
+                team,
+                [position.cursor],
+                "Cut rotation",
+                `${position.cursor.track.name} went from last to first man without completing a support phase.`,
+                "medium",
+              );
+            }
+          }
+          open.set(position.cursor.track.id, {
+            playerId: position.cursor.track.id,
+            playerName: position.cursor.track.name,
+            team,
+            role,
+            start: time,
+            end: time,
+          });
+        }
+        const summary = summaries.get(position.cursor.track.id)!;
+        if (role === "first") summary.firstSeconds += interval;
+        else if (role === "second") summary.secondSeconds += interval;
+        else summary.thirdSeconds += interval;
+      }
+
+      const ballProgress = bz * direction;
+      if (staticKickoff) {
+        conditionSince.delete(`no-last-${team}`);
+        conditionSince.delete(`crowding-${team}`);
+        continue;
+      }
+      const noLastMan =
+        positions.length >= 2 &&
+        positions.every(
+          (position) => position.attackProgress > ballProgress + 320,
+        );
+      if (sustained(`no-last-${team}`, noLastMan, time, 1.2)) {
+        pushFinding(
+          "no_last_man",
+          time,
+          team,
+          positions.map((position) => position.cursor),
+          "No last man",
+          "The whole team ended up ahead of the ball.",
+          "high",
+        );
+      }
+      if (positions.length >= 2) {
+        let closestPair: [typeof positions[number], typeof positions[number]] | null =
+          null;
+        let closestDistance = Number.POSITIVE_INFINITY;
+        for (let left = 0; left < positions.length; left += 1) {
+          for (let right = left + 1; right < positions.length; right += 1) {
+            const distance = Math.hypot(
+              positions[left].x - positions[right].x,
+              positions[left].z - positions[right].z,
+            );
+            if (distance < closestDistance) {
+              closestDistance = distance;
+              closestPair = [positions[left], positions[right]];
+            }
+          }
+        }
+        const isCrowded =
+          closestPair &&
+          closestDistance < 600 &&
+          closestPair[0].ballDistance < 1250 &&
+          closestPair[1].ballDistance < 1250;
+        if (
+          closestPair &&
+          sustained(`crowding-${team}`, Boolean(isCrowded), time, 0.8)
+        ) {
+          pushFinding(
+            "crowding",
+            time,
+            team,
+            closestPair.map((position) => position.cursor),
+            "Reduced spacing",
+            `Two teammates ended up ${Math.round(closestDistance / 100) / 10} m apart near the ball.`,
+            "medium",
+          );
+        }
+      }
+    }
+  }
+
+  for (const segment of open.values()) {
+    segment.end = dataset.duration;
+    segments.push(segment);
+  }
+  segments.sort((left, right) => left.start - right.start);
+  return {
+    version: 1,
+    sampleInterval: interval,
+    segments,
+    findings,
+    players: [...summaries.values()],
+  };
+}

@@ -1,0 +1,162 @@
+import type { RawReplayFramesData } from "@rlrml/player";
+import type { ReplayAnalysisDataset, ReplayAnalysisTrack } from "./binaryMotion";
+
+export interface NativeContactMarker {
+  time: number;
+  frame: number;
+  team: 0 | 1;
+  playerId: string | null;
+  dodgeContact: boolean;
+  contactGap: number | null;
+}
+
+export interface ReplayContact {
+  id: string;
+  time: number;
+  frame: number;
+  team: 0 | 1;
+  playerId: string | null;
+  playerName: string | null;
+  position: { x: number; z: number };
+  dodgeContact: boolean;
+  contactGap: number | null;
+  attributionDistance: number | null;
+  confidence: number;
+  source: "native-attributed" | "native-team-marker";
+}
+
+function remoteId(value: unknown): string | null {
+  if (value === null || value === undefined) return null;
+  if (typeof value === "string" || typeof value === "number") {
+    return String(value);
+  }
+  if (typeof value !== "object") return null;
+  const [kind, id] = Object.entries(value)[0] ?? [];
+  if (!kind) return null;
+  return typeof id === "string" || typeof id === "number"
+    ? `${kind}:${id}`
+    : `${kind}:${JSON.stringify(id)}`;
+}
+
+export function nativeContactMarkers(
+  raw: RawReplayFramesData,
+  rawStartTime: number,
+): NativeContactMarker[] {
+  return (raw.touch_events ?? [])
+    .map((touch) => ({
+      time: Math.max(0, touch.time - rawStartTime),
+      frame: touch.frame,
+      team: touch.team_is_team_0 ? (0 as const) : (1 as const),
+      playerId: remoteId(touch.player),
+      dodgeContact: touch.dodge_contact,
+      contactGap: touch.closest_approach_distance ?? null,
+    }))
+    .sort((left, right) => left.time - right.time);
+}
+
+function sampleBase(
+  samples: Float32Array,
+  stride: number,
+  time: number,
+): number {
+  const count = samples.length / stride;
+  if (count <= 1) return 0;
+  let low = 0;
+  let high = count - 1;
+  while (low < high) {
+    const middle = (low + high + 1) >> 1;
+    if (samples[middle * stride] <= time) low = middle;
+    else high = middle - 1;
+  }
+  return low * stride;
+}
+
+function distanceToBall(
+  track: ReplayAnalysisTrack,
+  time: number,
+  bx: number,
+  by: number,
+  bz: number,
+): number {
+  const base = sampleBase(track.samples, track.stride, time);
+  return Math.hypot(
+    track.samples[base + 1] - bx,
+    track.samples[base + 2] - by,
+    track.samples[base + 3] - bz,
+  );
+}
+
+export function resolveReplayContacts(
+  dataset: ReplayAnalysisDataset,
+  markers: NativeContactMarker[],
+): ReplayContact[] {
+  const playersById = new Map(
+    dataset.players.map((player) => [player.id, player]),
+  );
+  return markers.map((marker, index) => {
+    const ballBase = sampleBase(dataset.ball, dataset.ballStride, marker.time);
+    const bx = dataset.ball[ballBase + 1] || 0;
+    const by = dataset.ball[ballBase + 2] || 0;
+    const bz = dataset.ball[ballBase + 3] || 0;
+    let player =
+      (marker.playerId && playersById.get(marker.playerId)) || null;
+    let attributionDistance: number | null = null;
+    if (!player) {
+      let nearestDistance = Number.POSITIVE_INFINITY;
+      for (const candidate of dataset.players) {
+        if (candidate.team !== marker.team || !candidate.samples.length) continue;
+        const distance = distanceToBall(
+          candidate,
+          marker.time,
+          bx,
+          by,
+          bz,
+        );
+        if (distance < nearestDistance) {
+          nearestDistance = distance;
+          player = candidate;
+        }
+      }
+      attributionDistance = Number.isFinite(nearestDistance)
+        ? nearestDistance
+        : null;
+      if (nearestDistance > 650) player = null;
+    } else {
+      attributionDistance = distanceToBall(
+        player,
+        marker.time,
+        bx,
+        by,
+        bz,
+      );
+    }
+    const exactAttribution = marker.playerId !== null && player !== null;
+    const confidence = exactAttribution
+      ? 1
+      : attributionDistance === null
+        ? 0.45
+        : attributionDistance <= 190
+          ? 0.96
+          : attributionDistance <= 280
+            ? 0.86
+            : attributionDistance <= 420
+              ? 0.72
+              : 0.56;
+    return {
+      id: `contact-${marker.frame}-${index}`,
+      time: marker.time,
+      frame: marker.frame,
+      team: marker.team,
+      playerId: player?.id ?? null,
+      playerName: player?.name ?? null,
+      position: { x: bx, z: bz },
+      dodgeContact: marker.dodgeContact,
+      contactGap: marker.contactGap,
+      attributionDistance,
+      confidence,
+      source: exactAttribution
+        ? "native-attributed"
+        : "native-team-marker",
+    };
+  });
+}

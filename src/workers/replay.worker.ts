@@ -1,0 +1,178 @@
+/// <reference lib="webworker" />
+
+import init, {
+  get_replay_frames_data_json_with_progress,
+  validate_replay,
+} from "@rlrml/subtr-actor";
+import {
+  normalizeReplayDataAsync,
+  SubtrActorPlayer,
+  type RawReplayFramesData,
+} from "@rlrml/player";
+import { deriveReplayStats } from "../lib/replayStats";
+import {
+  BinaryReplayAdapter,
+  packBinaryMotion,
+} from "../lib/binaryMotion";
+import { analyzeReplayTactics } from "../lib/tacticalAnalysis";
+import { buildPostMatchReport } from "../lib/postMatchReport";
+import {
+  nativeContactMarkers,
+  resolveReplayContacts,
+} from "../lib/contactAnalysis";
+import { analyzeRotations } from "../lib/rotationAnalysis";
+
+type LoadMessage = {
+  type: "load";
+  bytes: ArrayBuffer;
+  reportEveryNFrames: number;
+};
+
+const bindingsReady = init();
+const workerScope = self as DedicatedWorkerGlobalScope;
+
+workerScope.onmessage = async (event: MessageEvent<LoadMessage>) => {
+  if (event.data.type !== "load") return;
+  try {
+    await bindingsReady;
+    const bytes = new Uint8Array(event.data.bytes);
+    workerScope.postMessage({
+      type: "progress",
+      progress: { stage: "validating", progress: 0 },
+    });
+    const validationResult = validate_replay(bytes) as
+      | Map<string, unknown>
+      | {
+          valid: boolean;
+          error?: string;
+        };
+    const validation = (validationResult instanceof Map
+      ? Object.fromEntries(validationResult)
+      : validationResult) as {
+      valid: boolean;
+      error?: string;
+    };
+    if (!validation.valid) {
+      throw new Error(validation.error ?? "Replay validation failed");
+    }
+    const rawBytes = get_replay_frames_data_json_with_progress(
+      bytes,
+      (progress: unknown) => {
+        workerScope.postMessage({ type: "progress", progress });
+      },
+      event.data.reportEveryNFrames,
+    );
+    workerScope.postMessage({
+      type: "progress",
+      progress: { stage: "normalizing", progress: 0 },
+    });
+    const raw = JSON.parse(
+      new TextDecoder().decode(rawBytes),
+    ) as RawReplayFramesData;
+    const binaryMotion = packBinaryMotion(
+      new SubtrActorPlayer(raw, {
+        motionSmoothing: false,
+      }),
+      raw.meta,
+      rawBytes.byteLength,
+      raw,
+    );
+    const normalizedReplay = await normalizeReplayDataAsync(raw, {
+      motionSmoothing: true,
+      yieldEveryMs: 25,
+      onProgress(progress, details) {
+        workerScope.postMessage({
+          type: "progress",
+          progress: {
+            stage: "normalizing",
+            progress,
+            processedFrames: details.processedFrames,
+            totalFrames: details.totalFrames,
+          },
+        });
+      },
+    });
+    const analysisDataset = new BinaryReplayAdapter(
+      binaryMotion.descriptor,
+      binaryMotion.buffer,
+    ).buildAnalysisDataset();
+    const contacts = resolveReplayContacts(
+      analysisDataset,
+      nativeContactMarkers(raw, binaryMotion.descriptor.rawStartTime),
+    );
+    const tacticalAnalysis = analyzeReplayTactics(analysisDataset, contacts);
+    const rotationAnalysis = analyzeRotations(
+      analysisDataset,
+      tacticalAnalysis.attackDirection,
+    );
+    const analysisStats = deriveReplayStats(normalizedReplay);
+    const postMatchReport = buildPostMatchReport(
+      tacticalAnalysis,
+      analysisDataset,
+      analysisStats,
+      normalizedReplay.timelineEvents,
+      rotationAnalysis,
+    );
+    const tacticalTimelineEvents = tacticalAnalysis.events.map((event) => ({
+      id: event.id,
+      time: event.time,
+      seekTime: Math.max(0, event.time - 1.5),
+      kind: event.kind,
+      label: event.label,
+      shortLabel: {
+        turnover: "TO",
+        pass: "PA",
+        challenge: "50",
+        center: "CE",
+        double_commit: "DC",
+      }[event.kind],
+      playerId: event.playerId,
+      playerName: event.playerName,
+      secondaryPlayerId: event.secondaryPlayerId,
+      secondaryPlayerName: event.secondaryPlayerName,
+      isTeamZero: event.team === 0,
+    }));
+    // The renderer builds its motion adapter from `raw`. Keep only the
+    // normalized metadata/timeline surface consumed by our HUD and player
+    // controls instead of transferring a second full copy of every transform.
+    const replay = {
+      ...normalizedReplay,
+      analysisStats,
+      tacticalAnalysis,
+      postMatchReport,
+      rotationAnalysis,
+      timelineEvents: [
+        ...normalizedReplay.timelineEvents,
+        ...tacticalTimelineEvents,
+      ].sort((left, right) => left.time - right.time),
+      ballFrames: [],
+      boostPads: [],
+      players: normalizedReplay.players.map((player) => ({
+        ...player,
+        frames: [],
+      })),
+    };
+    const replayBytes = new TextEncoder().encode(JSON.stringify(replay));
+    const motionDescriptorBytes = new TextEncoder().encode(
+      JSON.stringify(binaryMotion.descriptor),
+    );
+    workerScope.postMessage(
+      {
+        type: "done",
+        replayBuffer: replayBytes.buffer,
+        motionBuffer: binaryMotion.buffer,
+        motionDescriptorBuffer: motionDescriptorBytes.buffer,
+      },
+      [
+        replayBytes.buffer,
+        binaryMotion.buffer,
+        motionDescriptorBytes.buffer,
+      ],
+    );
+  } catch (error) {
+    workerScope.postMessage({
+      type: "error",
+      error: error instanceof Error ? error.message : String(error),
+    });
+  }
+};
