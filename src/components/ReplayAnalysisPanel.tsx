@@ -9,8 +9,14 @@ import type { AnalysisOverlayOptions } from "../lib/analysisOverlay";
 import type { TacticalAnalysis } from "../lib/tacticalAnalysis";
 import type { PostMatchReport } from "../lib/postMatchReport";
 import type { RotationAnalysis, RotationRole } from "../lib/rotationAnalysis";
-import { analyzeCoaching } from "../lib/coachingAnalysis";
-import { deriveReplayStats } from "../lib/replayStats";
+import {
+  analyzeCoaching,
+  type CoachingAnalysis as CoachingDataset,
+} from "../lib/coachingAnalysis";
+import {
+  deriveReplayStats,
+  type PlayerReplayStats,
+} from "../lib/replayStats";
 import { eventKindLabel, formatDuration } from "../lib/replays";
 import {
   computePlayerInsights,
@@ -22,6 +28,10 @@ import { BoostAnalysis } from "./BoostAnalysis";
 import { CoachingAnalysis } from "./CoachingAnalysis";
 import { GuidedReview, type GuidedReviewRequest } from "./GuidedReview";
 import { PostMatchReportPanel } from "./PostMatchReportPanel";
+import {
+  analyzeCompetitiveReplay,
+  type CompetitiveAnalysis,
+} from "../lib/competitiveAnalysis";
 
 type AnalysisSection =
   | "overview"
@@ -48,6 +58,11 @@ interface ReplayAnalysisPanelProps {
   ) => void;
   onSeek: (time: number) => void;
 }
+
+type ReplayWithCoaching = ReplayModel & {
+  coachingAnalysis?: CoachingDataset;
+  competitiveAnalysis?: CompetitiveAnalysis;
+};
 
 const SECTIONS: Array<{
   id: AnalysisSection;
@@ -92,22 +107,6 @@ function calloutLabel(item: { label?: string; title?: string }) {
   return item.label ?? item.title ?? "Review";
 }
 
-function teamCategoryRead(report: PostMatchReport, team: 0 | 1) {
-  const ranked = report.teamComparison.categories
-    .map((category) => ({
-      ...category,
-      margin:
-        team === 0
-          ? category.blue - category.orange
-          : category.orange - category.blue,
-    }))
-    .sort((left, right) => right.margin - left.margin);
-  return {
-    strength: ranked[0] ?? null,
-    problem: ranked[ranked.length - 1] ?? null,
-  };
-}
-
 export const ReplayAnalysisPanel = memo(function ReplayAnalysisPanel({
   replay,
   roster,
@@ -127,15 +126,25 @@ export const ReplayAnalysisPanel = memo(function ReplayAnalysisPanel({
     useState<AnalysisOverlayOptions>(DEFAULT_OVERLAY);
   const stats = useMemo(() => deriveReplayStats(replay), [replay]);
   const coaching = useMemo(
-    () =>
-      analyzeCoaching(
-        analysis,
-        tactical,
-        rotations,
-        replay.timelineEvents,
-      ),
+    () => {
+      const precomputed = (replay as ReplayWithCoaching).coachingAnalysis;
+      return precomputed?.version === 2
+        ? precomputed
+        : analyzeCoaching(
+            analysis,
+            tactical,
+            rotations,
+            replay.timelineEvents,
+          );
+    },
     [analysis, replay.timelineEvents, rotations, tactical],
   );
+  const competitive = useMemo(() => {
+    const precomputed = (replay as ReplayWithCoaching).competitiveAnalysis;
+    return precomputed?.version === 1
+      ? precomputed
+      : analyzeCompetitiveReplay(analysis, tactical, replay);
+  }, [analysis, replay, tactical]);
   const insights = useMemo(
     () => computePlayerInsights(analysis, tactical),
     [analysis, tactical],
@@ -179,6 +188,164 @@ export const ReplayAnalysisPanel = memo(function ReplayAnalysisPanel({
       .filter((player) => (player.isTeamZero ? 0 : 1) === team)
       .reduce((total, player) => total + player.goals, 0),
   );
+  const teamStatTotals = ([0, 1] as const).map((team) => {
+    const players = stats.filter(
+      (player) => (player.isTeamZero ? 0 : 1) === team,
+    );
+    const sum = (field: keyof PlayerReplayStats) =>
+      players.reduce((total, player) => total + (player[field] as number), 0);
+    const shots = sum("shots");
+    const goals = sum("goals");
+    return {
+      team,
+      goals,
+      shots,
+      shootingPercent: shots > 0 ? (goals / shots) * 100 : 0,
+      saves: sum("saves"),
+      assists: sum("assists"),
+      demos: sum("demos"),
+      boostUsed: sum("boostUsed"),
+      boostPickups: sum("boostPickups"),
+    };
+  });
+  interface CompareRow {
+    label: string;
+    blue: number;
+    orange: number;
+    format?: (value: number) => string;
+  }
+
+  const teamTotalRows: CompareRow[] = [
+    { label: "GOALS", blue: teamStatTotals[0].goals, orange: teamStatTotals[1].goals },
+    { label: "SHOTS", blue: teamStatTotals[0].shots, orange: teamStatTotals[1].shots },
+    {
+      label: "SHOOTING %",
+      blue: teamStatTotals[0].shootingPercent,
+      orange: teamStatTotals[1].shootingPercent,
+      format: (value) => `${value.toFixed(0)}%`,
+    },
+    { label: "SAVES", blue: teamStatTotals[0].saves, orange: teamStatTotals[1].saves },
+    { label: "ASSISTS", blue: teamStatTotals[0].assists, orange: teamStatTotals[1].assists },
+    { label: "DEMOS", blue: teamStatTotals[0].demos, orange: teamStatTotals[1].demos },
+    {
+      label: "BOOST USED",
+      blue: teamStatTotals[0].boostUsed,
+      orange: teamStatTotals[1].boostUsed,
+    },
+    {
+      label: "BOOST PADS",
+      blue: teamStatTotals[0].boostPickups,
+      orange: teamStatTotals[1].boostPickups,
+    },
+  ];
+
+  const matchImpactRows: CompareRow[] = (() => {
+    const dangerousShots = [0, 1].map(
+      (team) =>
+        competitive.shotDanger.filter(
+          (shot) =>
+            shot.team === team &&
+            (shot.level === "high" || shot.level === "open-net"),
+        ).length,
+    );
+    const escapes = [0, 1].map(
+      (team) =>
+        competitive.defensiveSequences.filter(
+          (sequence) =>
+            sequence.defendingTeam === team && sequence.result === "escaped",
+        ).length,
+    );
+    const fifties = tactical.fiftySummary;
+    return [
+      {
+        label: "HIGH-DANGER SHOTS",
+        blue: dangerousShots[0],
+        orange: dangerousShots[1],
+      },
+      {
+        label: "FIFTIES WON",
+        blue: fifties[0].won,
+        orange: fifties[1].won,
+      },
+      {
+        label: "FIFTIES NEUTRAL",
+        blue: fifties[0].neutral,
+        orange: fifties[1].neutral,
+      },
+      {
+        label: "FIFTIES LOST",
+        blue: fifties[0].lost,
+        orange: fifties[1].lost,
+      },
+      {
+        label: "DEFENSIVE ESCAPES",
+        blue: escapes[0],
+        orange: escapes[1],
+      },
+    ];
+  })();
+
+  const teamProductionRows: CompareRow[] = (() => {
+    const production = coaching.production;
+    const possession = coaching.possession;
+    const fifties = tactical.fiftySummary;
+    return [
+      {
+        label: "CONVERSION %",
+        blue: production[0].conversionPercent,
+        orange: production[1].conversionPercent,
+        format: (value: number) => `${value.toFixed(0)}%`,
+      },
+      { label: "SAVES", blue: production[0].saves, orange: production[1].saves },
+      { label: "DEMOS", blue: production[0].demos, orange: production[1].demos },
+      { label: "PASSES", blue: production[0].passes, orange: production[1].passes },
+      { label: "CENTERS", blue: production[0].centers, orange: production[1].centers },
+      {
+        label: "POSSESSIONS",
+        blue: possession[0].possessions,
+        orange: possession[1].possessions,
+      },
+      {
+        label: "AVG CONTROL (S)",
+        blue: possession[0].averageSeconds,
+        orange: possession[1].averageSeconds,
+        format: (value: number) => value.toFixed(1),
+      },
+      {
+        label: "QUICK TURNOVERS",
+        blue: possession[0].quickTurnovers,
+        orange: possession[1].quickTurnovers,
+      },
+      { label: "FIFTIES WON", blue: fifties[0].won, orange: fifties[1].won },
+      {
+        label: "FIFTIES NEUTRAL",
+        blue: fifties[0].neutral,
+        orange: fifties[1].neutral,
+      },
+      { label: "FIFTIES LOST", blue: fifties[0].lost, orange: fifties[1].lost },
+      {
+        label: "FOLLOW-UPS",
+        blue: fifties[0].followUps,
+        orange: fifties[1].followUps,
+      },
+    ];
+  })();
+
+  const renderCompareRow = (row: CompareRow) => {
+    const total = Math.max(1, row.blue + row.orange);
+    const format = row.format ?? ((value: number) => `${value}`);
+    return (
+      <article key={row.label}>
+        <strong>{format(row.blue)}</strong>
+        <i>
+          <b style={{ width: `${(row.blue / total) * 100}%` }} />
+          <em style={{ width: `${(row.orange / total) * 100}%` }} />
+        </i>
+        <strong>{format(row.orange)}</strong>
+        <span>{row.label}</span>
+      </article>
+    );
+  };
 
   return (
     <aside className="analysis-workspace" aria-label="Replay analysis">
@@ -217,32 +384,43 @@ export const ReplayAnalysisPanel = memo(function ReplayAnalysisPanel({
               </article>
             </section>
 
-            <section className={`analysis-verdict is-${report.teamComparison.verdict.toLowerCase().replaceAll(" ", "-")}`}>
-              <div>
-                <span>PERFORMANCE VERDICT</span>
-                <strong>{report.teamComparison.verdict}</strong>
+            <section
+              className="analysis-team-totals"
+              aria-label="Team comparison"
+            >
+              <header className="analysis-team-totals__verdict">
+                <span>{report.teamComparison.verdict}</span>
                 <small>
                   {report.teamComparison.blueScore.toFixed(1)} BLUE ·{" "}
                   {report.teamComparison.orangeScore.toFixed(1)} ORANGE
                 </small>
-              </div>
-              <div className="analysis-verdict__categories">
-                {report.teamComparison.categories.map((category) => (
-                  <article key={category.id} title={category.explanation}>
-                    <span>{category.label}</span>
-                    <i>
-                      <b style={{ width: `${category.blue}%` }} />
-                      <em style={{ width: `${category.orange}%` }} />
-                    </i>
-                    <small>{category.weight}%</small>
-                  </article>
-                ))}
-              </div>
+              </header>
+              {report.teamComparison.categories.map((category) => (
+                <article
+                  key={category.id}
+                  title={`${category.explanation} (${category.weight}% of the verdict score)`}
+                >
+                  <strong>{category.blue.toFixed(0)}</strong>
+                  <i>
+                    <b style={{ width: `${category.blue}%` }} />
+                    <em style={{ width: `${category.orange}%` }} />
+                  </i>
+                  <strong>{category.orange.toFixed(0)}</strong>
+                  <span>{category.label}</span>
+                </article>
+              ))}
+              <span className="analysis-team-totals__divider">
+                MATCH IMPACT
+              </span>
+              {matchImpactRows.map(renderCompareRow)}
+              <span className="analysis-team-totals__divider">
+                TEAM TOTALS
+              </span>
+              {teamTotalRows.map(renderCompareRow)}
             </section>
 
             <section className="analysis-briefing">
               <div className="analysis-briefing__lead">
-                <span>MATCH READ</span>
                 <h2>{report.headline}</h2>
                 <p>{report.summary}</p>
               </div>
@@ -275,27 +453,6 @@ export const ReplayAnalysisPanel = memo(function ReplayAnalysisPanel({
               </div>
             </section>
 
-            <section className="analysis-team-reads">
-              {([0, 1] as const).map((team) => {
-                const read = teamCategoryRead(report, team);
-                return (
-                  <article key={team} className={team === 0 ? "is-blue" : "is-orange"}>
-                    <header>{teamName(team)}</header>
-                    <div>
-                      <span>MAIN STRENGTH</span>
-                      <strong>{read.strength?.label ?? "Even profile"}</strong>
-                      <small>{read.strength?.explanation}</small>
-                    </div>
-                    <div>
-                      <span>MAIN PROBLEM</span>
-                      <strong>{read.problem?.label ?? "No clear weakness"}</strong>
-                      <small>{read.problem?.explanation}</small>
-                    </div>
-                  </article>
-                );
-              })}
-            </section>
-
             <section className="analysis-key-moments">
               <span>KEY MOMENTS</span>
               {report.moments.slice(0, 3).map((moment) => (
@@ -316,36 +473,22 @@ export const ReplayAnalysisPanel = memo(function ReplayAnalysisPanel({
         {section === "team" ? (
           <div className="analysis-team">
             <header className="analysis-section-title">
-              <span>TEAM STRUCTURE / {matchFormat}</span>
-              <h2>Production, control & rotation</h2>
+              <h2>Team</h2>
             </header>
-            <div className="analysis-team-grid">
-              {coaching.production.map((production, team) => {
-                const possession = coaching.possession[team];
-                return (
-                  <article
-                    key={production.team}
-                    className={team === 0 ? "is-blue" : "is-orange"}
-                  >
-                    <header>
-                      <span>{teamName(team)} TEAM</span>
-                      <strong>{production.goals}</strong>
-                      <small>GOALS / {production.shots} SHOTS</small>
-                    </header>
-                    <dl>
-                      <div><dt>Conversion</dt><dd>{percentage(production.conversionPercent)}</dd></div>
-                      <div><dt>Saves</dt><dd>{production.saves}</dd></div>
-                      <div><dt>Demos</dt><dd>{production.demos}</dd></div>
-                      <div><dt>Passes</dt><dd>{production.passes}</dd></div>
-                      <div><dt>Centers</dt><dd>{production.centers}</dd></div>
-                      <div><dt>Possessions</dt><dd>{possession.possessions}</dd></div>
-                      <div><dt>Avg. control</dt><dd>{possession.averageSeconds.toFixed(1)}s</dd></div>
-                      <div><dt>Quick turnovers</dt><dd>{possession.quickTurnovers}</dd></div>
-                    </dl>
-                  </article>
-                );
-              })}
-            </div>
+            <section
+              className="analysis-team-totals"
+              aria-label="Team production comparison"
+            >
+              <header className="analysis-team-totals__verdict">
+                <span>BLUE {coaching.production[0].goals} GOALS ·{" "}
+                  {coaching.production[0].shots} SHOTS</span>
+                <small>
+                  {coaching.production[1].goals} GOALS ·{" "}
+                  {coaching.production[1].shots} SHOTS ORANGE
+                </small>
+              </header>
+              {teamProductionRows.map(renderCompareRow)}
+            </section>
             <section className="analysis-rotation-board">
               <header>
                 <span>ROTATION LOAD</span>
@@ -399,8 +542,7 @@ export const ReplayAnalysisPanel = memo(function ReplayAnalysisPanel({
         {section === "players" ? (
           <div className="analysis-players">
             <header className="analysis-section-title">
-              <span>PLAYER REPORTS</span>
-              <h2>Output, movement & support</h2>
+              <h2>Players</h2>
             </header>
             <div className="analysis-player-grid">
               {stats.map((player) => {
@@ -434,22 +576,41 @@ export const ReplayAnalysisPanel = memo(function ReplayAnalysisPanel({
                       <span><b>{player.saves}</b>SAVES</span>
                       <span><b>{player.demos}</b>DEMOS</span>
                     </div>
+                    <div className="analysis-player-meters">
+                      {(
+                        [
+                          ["SHOOTING", player.shootingPercent],
+                          ["SUPERSONIC", insight?.supersonicPercent ?? 0],
+                          ["BEHIND BALL", coachingPlayer?.behindBallPercent ?? 0],
+                          ["PAD EFFICIENCY", efficiency?.efficiencyPercent ?? 100],
+                        ] as Array<[string, number]>
+                      ).map(([label, value]) => (
+                        <div key={label}>
+                          <span>{label}</span>
+                          <i><b style={{ width: `${value}%` }} /></i>
+                          <strong>{percentage(value)}</strong>
+                        </div>
+                      ))}
+                    </div>
                     <dl>
                       <div><dt>Contacts / dodge</dt><dd>{reportPlayer?.metrics.contacts ?? 0} / {reportPlayer?.metrics.dodgeContacts ?? 0}</dd></div>
                       <div><dt>Control</dt><dd>{(reportPlayer?.metrics.controlledSeconds ?? 0).toFixed(1)}s</dd></div>
-                      <div><dt>Challenges won</dt><dd>{reportPlayer?.metrics.challengesWon ?? 0}</dd></div>
+                      <div>
+                        <dt>Fifties W-N-L</dt>
+                        <dd>
+                          {reportPlayer?.metrics.fiftiesWon ?? 0}-
+                          {reportPlayer?.metrics.fiftiesNeutral ?? 0}-
+                          {reportPlayer?.metrics.fiftiesLost ?? 0}
+                        </dd>
+                      </div>
                       <div><dt>Passes / centers</dt><dd>{reportPlayer?.metrics.passes ?? 0} / {reportPlayer?.metrics.centers ?? 0}</dd></div>
                       <div><dt>Avg / max speed</dt><dd>{(reportPlayer?.metrics.averageSpeedKph ?? 0).toFixed(0)} / {player.maxSpeedKph} km/h</dd></div>
                       <div><dt>Shot avg / max</dt><dd>{player.averageShotSpeedKph.toFixed(0)} / {player.maxShotSpeedKph.toFixed(0)} km/h</dd></div>
                       <div><dt>Air / ground</dt><dd>{(reportPlayer?.metrics.aerialSeconds ?? 0).toFixed(0)} / {(reportPlayer?.metrics.groundSeconds ?? 0).toFixed(0)}s</dd></div>
                       <div><dt>Recovery quick / slow</dt><dd>{reportPlayer?.metrics.quickRecoveries ?? 0} / {reportPlayer?.metrics.slowRecoveries ?? 0}</dd></div>
                       <div><dt>Ball / teammate</dt><dd>{(reportPlayer?.metrics.averageBallDistanceMeters ?? 0).toFixed(1)} / {(reportPlayer?.metrics.averageTeammateDistanceMeters ?? 0).toFixed(1)} m</dd></div>
-                      <div><dt>Shooting</dt><dd>{percentage(player.shootingPercent)}</dd></div>
                       <div><dt>Max speed</dt><dd>{player.maxSpeedKph} km/h</dd></div>
                       <div><dt>Distance</dt><dd>{insight?.distanceMeters.toFixed(0) ?? "—"} m</dd></div>
-                      <div><dt>Supersonic</dt><dd>{percentage(insight?.supersonicPercent ?? 0)}</dd></div>
-                      <div><dt>Behind ball</dt><dd>{percentage(coachingPlayer?.behindBallPercent ?? 0)}</dd></div>
-                      <div><dt>Pad efficiency</dt><dd>{percentage(efficiency?.efficiencyPercent ?? 100)}</dd></div>
                       <div><dt>Big / small pads</dt><dd>{efficiency?.bigPadPickups ?? player.bigBoostPickups} / {efficiency?.smallPadPickups ?? Math.max(0, player.boostPickups - player.bigBoostPickups)}</dd></div>
                       <div><dt>Wasted / avg boost</dt><dd>{(efficiency?.wastedUnits ?? 0).toFixed(0)} / {(reportPlayer?.metrics.averageBoost ?? 0).toFixed(0)}</dd></div>
                     </dl>
@@ -476,9 +637,7 @@ export const ReplayAnalysisPanel = memo(function ReplayAnalysisPanel({
         {section === "positioning" ? (
           <div className="analysis-positioning">
             <header className="analysis-section-title">
-              <span>SPATIAL REVIEW</span>
-              <h2>Heatmaps, movement & spacing</h2>
-              <p>Time-weighted field occupation with live locations and the full 34-pad Soccar layout.</p>
+              <h2>Positioning</h2>
             </header>
             <div className="analysis-positioning__layout">
               <TacticalMap
@@ -524,10 +683,7 @@ export const ReplayAnalysisPanel = memo(function ReplayAnalysisPanel({
 
         {section === "decisions" ? (
           <CoachingAnalysis
-            dataset={analysis}
-            tactical={tactical}
-            rotations={rotations}
-            timeline={replay.timelineEvents}
+            analysis={coaching}
             onSeek={onSeek}
           />
         ) : null}
@@ -535,9 +691,7 @@ export const ReplayAnalysisPanel = memo(function ReplayAnalysisPanel({
         {section === "review" ? (
           <div className="analysis-review">
             <header className="analysis-section-title">
-              <span>VOD REVIEW</span>
-              <h2>Evidence before conclusions</h2>
-              <p>Open the play three seconds early, verify the read, then turn it into one actionable adjustment.</p>
+              <h2>Review</h2>
             </header>
             <div className="analysis-review__grid">
               <GuidedReview
