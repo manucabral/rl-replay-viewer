@@ -46,5 +46,6 @@ describe("native replay contacts", () => {
     expect(contact.dodgeContact).toBe(true);
     expect(contact.confidence).toBeGreaterThan(0.9);
     expect(contact.source).toBe("native-team-marker");
+    expect(contact.intensity).toBe("dodge");
   });
 });

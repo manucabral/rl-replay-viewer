@@ -75,8 +75,24 @@ function packedReplay(withRecordedLook = false) {
               "p1",
               {
                 frames: [
-                  { Data: { camera: { pitch: 16, yaw: 32 } } },
-                  { Data: { camera: { pitch: 0, yaw: 0 } } },
+                  {
+                    Data: {
+                      camera: { pitch: 16, yaw: 32 },
+                      jump_active: false,
+                      double_jump_active: false,
+                      dodge_active: false,
+                      powerslide_active: false,
+                    },
+                  },
+                  {
+                    Data: {
+                      camera: { pitch: 0, yaw: 0 },
+                      jump_active: true,
+                      double_jump_active: true,
+                      dodge_active: true,
+                      powerslide_active: true,
+                    },
+                  },
                 ],
               },
             ],
@@ -148,5 +164,58 @@ describe("binary motion buffer", () => {
     expect(player.cameraYaw).toBeCloseTo(Math.PI / 4);
     expect(player.behindView).toBe(true);
     expect(player.driving).toBe(true);
+    expect(packed.descriptor.version).toBe(3);
+    expect(packed.descriptor.players[0].inputs.count).toBe(2);
+    adapter.seek(1);
+    expect(player).toMatchObject({
+      jumpActive: true,
+      doubleJumpActive: true,
+      dodgeActive: true,
+      powerslideActive: true,
+    });
+  });
+
+  it("exposes boost pad positions and live state to tactical analysis", () => {
+    const packed = packedReplay();
+    packed.descriptor.boostPads.push({
+      index: 7,
+      isBig: false,
+      position: { x: 100, y: -200, z: 0 },
+      events: [
+        { time: 0, available: true },
+        { time: 0.5, available: false },
+      ],
+    });
+    const dataset = new BinaryReplayAdapter(
+      packed.descriptor,
+      packed.buffer,
+    ).buildAnalysisDataset();
+
+    expect(dataset.boostPads).toHaveLength(34);
+    expect(dataset.boostPads?.find((pad) => pad.index === 7)).toEqual({
+      index: 7,
+      isBig: false,
+      position: { x: 100, y: 0, z: -200 },
+      events: [
+        { time: 0, available: true },
+        { time: 0.5, available: false },
+      ],
+    });
+  });
+
+  it("restores the complete Soccar pad layout when replay metadata omits it", () => {
+    const packed = packedReplay();
+    expect(packed.descriptor.boostPads).toHaveLength(0);
+
+    const adapter = new BinaryReplayAdapter(
+      packed.descriptor,
+      packed.buffer,
+    );
+    const pads = adapter.buildAnalysisDataset().boostPads ?? [];
+
+    expect(adapter.boostPads.size).toBe(34);
+    expect(pads).toHaveLength(34);
+    expect(pads.filter((pad) => pad.isBig)).toHaveLength(6);
+    expect(pads.filter((pad) => !pad.isBig)).toHaveLength(28);
   });
 });

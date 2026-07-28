@@ -9,15 +9,12 @@ import {
 } from "react";
 import type { CameraPlugin } from "@rlrml/player";
 import { BroadcastHud } from "./components/BroadcastHud";
+import { BreakpointsPanel } from "./components/BreakpointsPanel";
+import { TabScoreboard } from "./components/TabScoreboard";
 import { PlaybackControls } from "./components/PlaybackControls";
-import { PerformanceTelemetry } from "./components/PerformanceTelemetry";
 import { QualitySelector } from "./components/QualitySelector";
-import { AdvancedRenderPanel } from "./components/AdvancedRenderPanel";
 import { TelestratorOverlay } from "./components/TelestratorOverlay";
-import {
-  INVALIDATE_RENDER_EVENT,
-  RECALIBRATE_DEVICE_EVENT,
-} from "./lib/playerPerformance";
+import { INVALIDATE_RENDER_EVENT } from "./lib/playerPerformance";
 import { ReplayLibrary } from "./components/ReplayLibrary";
 import { EmptyStage, ErrorStage, LoadingStage } from "./components/StageStates";
 import { FileIcon } from "./components/Icons";
@@ -29,11 +26,7 @@ import {
   replayItemFromHandle,
 } from "./lib/replays";
 import type { CameraMode, RenderQuality, ReplayListItem } from "./types";
-import {
-  ADVANCED_RENDER_STORAGE_KEY,
-  DEFAULT_ADVANCED_RENDER_SETTINGS,
-  readAdvancedRenderSettings,
-} from "./lib/renderSettings";
+import { DEFAULT_ADVANCED_RENDER_SETTINGS } from "./lib/renderSettings";
 import type {
   AnalysisOverlayOptions,
   AnalysisOverlayPlugin,
@@ -44,6 +37,9 @@ import {
   getLastFolderHandle,
   saveLastFolderHandle,
 } from "./lib/handleStore";
+import { chooseReplayOwnerPlayerId } from "./lib/livePlay";
+import { useReplayBreakpoints } from "./hooks/useReplayBreakpoints";
+import type { ReplayAudioPlugin } from "./lib/replayAudio";
 
 // Analysis pulls in TacticalMap, TacticalTimeline, PostMatchReportPanel and
 // GuidedReview (~1300 lines combined) but most sessions never open it — keep
@@ -55,6 +51,20 @@ const ReplayAnalysisPanel = lazy(() =>
 );
 
 const QUALITY_STORAGE_KEY = "replay-cast-render-quality";
+const RIGHT_PANEL_WIDTH_KEY = "replay-cast-right-panel-width";
+const RIGHT_PANEL_MIN_WIDTH = 360;
+const RIGHT_PANEL_MAX_WIDTH = 920;
+
+function initialRightPanelWidth(): number {
+  try {
+    const stored = Number(localStorage.getItem(RIGHT_PANEL_WIDTH_KEY));
+    return Number.isFinite(stored) && stored > 0
+      ? Math.min(RIGHT_PANEL_MAX_WIDTH, Math.max(RIGHT_PANEL_MIN_WIDTH, stored))
+      : 420;
+  } catch {
+    return 420;
+  }
+}
 
 interface ActiveGuidedReview extends GuidedReviewRequest {
   status: "playing" | "complete";
@@ -88,25 +98,30 @@ export function App() {
   const dragDepthRef = useRef(0);
   const hudTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const directorCueRef = useRef("");
+  const initializedFollowReplayRef = useRef<object | null>(null);
   const [items, setItems] = useState<ReplayListItem[]>([]);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [dragging, setDragging] = useState(false);
-  const [cameraMode, setCameraMode] = useState<CameraMode>("orbit");
+  const [cameraMode, setCameraMode] = useState<CameraMode>("follow");
   const [ballCam, setBallCam] = useState<boolean | null>(null);
   const [analysisOpen, setAnalysisOpen] = useState(false);
-  const [renderPanelOpen, setRenderPanelOpen] = useState(false);
+  const [breakpointsOpen, setBreakpointsOpen] = useState(false);
   const [libraryOpen, setLibraryOpen] = useState(true);
+  const [rightPanelWidth, setRightPanelWidth] = useState(initialRightPanelWidth);
+  const rightPanelResizeRef = useRef<{
+    startX: number;
+    startWidth: number;
+  } | null>(null);
   const [drawingActive, setDrawingActive] = useState(false);
+  const [scoreboardOpen, setScoreboardOpen] = useState(false);
   const [directorEnabled, setDirectorEnabled] = useState(false);
+  const [soundEnabled, setSoundEnabled] = useState(true);
   const [directorLabel, setDirectorLabel] = useState("Wide shot");
   const [directorTeam, setDirectorTeam] = useState<0 | 1 | null>(null);
   const [guidedReview, setGuidedReview] =
     useState<ActiveGuidedReview | null>(null);
   const [renderQuality, setRenderQuality] =
     useState<RenderQuality>(initialRenderQuality);
-  const [advancedSettings, setAdvancedSettings] = useState(
-    readAdvancedRenderSettings,
-  );
   const [lastFolderName, setLastFolderName] = useState<string | null>(null);
   const {
     loadState,
@@ -116,21 +131,10 @@ export function App() {
     clear,
     preloadReplay,
     preloadStates,
-  } = useReplaySession(viewportRef, renderQuality, advancedSettings);
-
-  const changeAdvancedSettings = useCallback(
-    (next: typeof advancedSettings) => {
-      setAdvancedSettings(next);
-      try {
-        localStorage.setItem(
-          ADVANCED_RENDER_STORAGE_KEY,
-          JSON.stringify(next),
-        );
-      } catch {
-        // Keep the controls functional when persistent storage is unavailable.
-      }
-    },
-    [],
+  } = useReplaySession(
+    viewportRef,
+    renderQuality,
+    DEFAULT_ADVANCED_RENDER_SETTINGS,
   );
 
   const folderSupported = typeof window.showDirectoryPicker === "function";
@@ -138,20 +142,46 @@ export function App() {
     loadState.status,
   );
   const hasSession = Boolean(session);
+  const {
+    breakpoints,
+    addBreakpoint,
+    removeBreakpoint,
+  } = useReplayBreakpoints(
+    selectedId,
+    session?.snapshot.duration ?? 0,
+  );
+
+  const addBreakpointAtCurrentTime = useCallback(
+    (label = "") => {
+      if (!session) return;
+      addBreakpoint(session.snapshot.currentTime, label);
+    },
+    [addBreakpoint, session],
+  );
+
+  useEffect(() => {
+    const audio = session?.player
+      .getPlugins()
+      .find(
+        (plugin) => plugin.id === "replay-audio",
+      ) as ReplayAudioPlugin | undefined;
+    audio?.setEnabled(soundEnabled);
+  }, [session?.player, soundEnabled]);
 
   const selectReplay = useCallback(
     (item: ReplayListItem) => {
       setSelectedId(item.id);
-      setCameraMode("orbit");
+      setCameraMode("follow");
       setBallCam(null);
       setAnalysisOpen(false);
-      setRenderPanelOpen(false);
+      setBreakpointsOpen(false);
       setDirectorEnabled(false);
       setDirectorLabel("Wide shot");
       setDirectorTeam(null);
       directorCueRef.current = "";
       setGuidedReview(null);
       setDrawingActive(false);
+      setScoreboardOpen(false);
       void loadReplay(item);
     },
     [loadReplay],
@@ -245,6 +275,48 @@ export function App() {
     [],
   );
 
+  const handleRightPanelResizeMove = useCallback((event: PointerEvent) => {
+    const drag = rightPanelResizeRef.current;
+    if (!drag) return;
+    // The handle sits on the panel's left edge, so dragging left (negative
+    // clientX delta) should grow it, not shrink it.
+    const next = drag.startWidth + (drag.startX - event.clientX);
+    setRightPanelWidth(
+      Math.min(RIGHT_PANEL_MAX_WIDTH, Math.max(RIGHT_PANEL_MIN_WIDTH, next)),
+    );
+  }, []);
+
+  const handleRightPanelResizeEnd = useCallback(() => {
+    rightPanelResizeRef.current = null;
+    document.body.style.removeProperty("cursor");
+    document.body.style.removeProperty("user-select");
+    window.removeEventListener("pointermove", handleRightPanelResizeMove);
+    window.removeEventListener("pointerup", handleRightPanelResizeEnd);
+    setRightPanelWidth((current) => {
+      try {
+        localStorage.setItem(RIGHT_PANEL_WIDTH_KEY, String(current));
+      } catch {
+        // Non-fatal: the width just won't persist across reloads.
+      }
+      return current;
+    });
+  }, [handleRightPanelResizeMove]);
+
+  const handleRightPanelResizeStart = useCallback(
+    (event: React.PointerEvent) => {
+      event.preventDefault();
+      rightPanelResizeRef.current = {
+        startX: event.clientX,
+        startWidth: rightPanelWidth,
+      };
+      document.body.style.cursor = "col-resize";
+      document.body.style.userSelect = "none";
+      window.addEventListener("pointermove", handleRightPanelResizeMove);
+      window.addEventListener("pointerup", handleRightPanelResizeEnd);
+    },
+    [handleRightPanelResizeMove, handleRightPanelResizeEnd, rightPanelWidth],
+  );
+
   const removeReplay = useCallback(
     (id: string) => {
       setItems((current) => current.filter((item) => item.id !== id));
@@ -264,13 +336,19 @@ export function App() {
   }, [items, loadState.status, preloadReplay, selectedId, session]);
 
   useEffect(() => {
-    if (!session) {
+    if (loadState.status === "ready" && selectedId) {
+      setLibraryOpen(false);
+    } else if (loadState.status === "idle" && !selectedId) {
       setLibraryOpen(true);
-      setGuidedReview(null);
-      setDirectorEnabled(false);
-      directorCueRef.current = "";
     }
-  }, [session]);
+  }, [loadState.status, selectedId]);
+
+  useEffect(() => {
+    if (hasSession) return;
+    setGuidedReview(null);
+    setDirectorEnabled(false);
+    directorCueRef.current = "";
+  }, [hasSession]);
 
   const wakeHud = useCallback(() => {
     const stage = stageRef.current;
@@ -332,6 +410,20 @@ export function App() {
     },
     [player, session],
   );
+
+  useEffect(() => {
+    if (!session || loadState.status !== "ready") return;
+    if (initializedFollowReplayRef.current === session.replay) return;
+    initializedFollowReplayRef.current = session.replay;
+    const kickoffPlayerId =
+      chooseReplayOwnerPlayerId(
+        session.analysis,
+        session.metadata.ownerPlayerName,
+      ) ??
+      session.replay.players[0]?.id ??
+      null;
+    applyFollowPlayer(kickoffPlayerId);
+  }, [applyFollowPlayer, loadState.status, session]);
 
   const applyCameraMode = useCallback(
     (mode: CameraMode) => {
@@ -493,9 +585,19 @@ export function App() {
       ) {
         return;
       }
-      if (event.code === "Escape") {
+      if (event.code === "Tab") {
+        // Deliberately no preventDefault — the scoreboard is just a
+        // cosmetic overlay, and hijacking Tab here would break keyboard
+        // focus navigation across the rest of the UI (analysis tabs,
+        // playback controls, etc).
+        setScoreboardOpen(true);
+      } else if (event.code === "Escape") {
         if (document.fullscreenElement) return;
         event.preventDefault();
+        if (drawingActive) {
+          setDrawingActive(false);
+          return;
+        }
         toggleLibrary();
       } else if (event.code === "Space") {
         event.preventDefault();
@@ -513,6 +615,11 @@ export function App() {
         setBallCam(next);
       } else if (event.key.toLowerCase() === "f") {
         void toggleFullscreen();
+      } else if (event.key.toLowerCase() === "m") {
+        event.preventDefault();
+        addBreakpointAtCurrentTime();
+        setAnalysisOpen(false);
+        setBreakpointsOpen(true);
       } else if (event.key.toLowerCase() === "d" && cameraMode !== "free") {
         // In free camera, D strafes right (WASD flight, handled by the
         // player engine itself) — the director shortcut would otherwise
@@ -526,12 +633,24 @@ export function App() {
         changeCameraMode("follow");
       }
     };
+    const onKeyUp = (event: KeyboardEvent) => {
+      if (event.code === "Tab") setScoreboardOpen(false);
+    };
+    const onBlur = () => setScoreboardOpen(false);
     window.addEventListener("keydown", onKeyDown);
-    return () => window.removeEventListener("keydown", onKeyDown);
+    window.addEventListener("keyup", onKeyUp);
+    window.addEventListener("blur", onBlur);
+    return () => {
+      window.removeEventListener("keydown", onKeyDown);
+      window.removeEventListener("keyup", onKeyUp);
+      window.removeEventListener("blur", onBlur);
+    };
   }, [
     ballCam,
+    addBreakpointAtCurrentTime,
     cameraMode,
     changeCameraMode,
+    drawingActive,
     session,
     toggleFullscreen,
     toggleLibrary,
@@ -548,8 +667,15 @@ export function App() {
   return (
     <div
       className={`app-shell${libraryOpen ? "" : " is-library-collapsed"}${
-        session && (analysisOpen || renderPanelOpen) ? " has-right-panel" : ""
+        session && (analysisOpen || breakpointsOpen) ? " has-right-panel" : ""
       }`}
+      style={
+        session && (analysisOpen || breakpointsOpen)
+          ? ({
+              "--right-panel-width": `${rightPanelWidth}px`,
+            } as React.CSSProperties)
+          : undefined
+      }
       onDragEnter={(event) => {
         event.preventDefault();
         dragDepthRef.current += 1;
@@ -618,28 +744,21 @@ export function App() {
             }}
           />
           <div className="top-bar__actions">
-            <AdvancedRenderPanel
-              value={advancedSettings}
-              onChange={changeAdvancedSettings}
-              onReset={() =>
-                changeAdvancedSettings(DEFAULT_ADVANCED_RENDER_SETTINGS)
-              }
-              canRecalibrate={Boolean(session)}
-              onRecalibrate={() =>
-                viewportRef.current?.dispatchEvent(
-                  new Event(RECALIBRATE_DEVICE_EVENT),
-                )
-              }
-            />
             <div className="top-bar__shortcuts">
               <span>
                 <kbd>SPACE</kbd> Play
+              </span>
+              <span>
+                <kbd>TAB</kbd> Scoreboard
               </span>
               <span>
                 <kbd>B</kbd> Ball cam
               </span>
               <span>
                 <kbd>F</kbd> Fullscreen
+              </span>
+              <span>
+                <kbd>M</kbd> Breakpoint
               </span>
               <span>
                 <kbd>ESC</kbd> Panel
@@ -685,11 +804,13 @@ export function App() {
                 snapshot={session.snapshot}
                 metadata={session.metadata}
               />
-              <TelestratorOverlay
-                key={selectedId}
-                active={drawingActive}
-                onToggle={() => setDrawingActive((current) => !current)}
-              />
+              <TelestratorOverlay key={selectedId} active={drawingActive} />
+              {scoreboardOpen ? (
+                <TabScoreboard
+                  replay={session.replay}
+                  currentTime={session.snapshot.currentTime}
+                />
+              ) : null}
               {directorEnabled ? (
                 <div
                   className={`director-readout${
@@ -752,13 +873,17 @@ export function App() {
                 replay={session.replay}
                 snapshot={session.snapshot}
                 cameraMode={cameraMode}
-                ballCam={ballCam}
                 onCameraMode={changeCameraMode}
                 onFollowPlayer={followPlayer}
-                onBallCam={changeBallCam}
                 directorEnabled={directorEnabled}
                 onDirector={toggleDirector}
+                drawingActive={drawingActive}
+                onToggleDrawing={() => setDrawingActive((current) => !current)}
+                soundEnabled={soundEnabled}
+                onToggleSound={() => setSoundEnabled((current) => !current)}
                 onFullscreen={() => void toggleFullscreen()}
+                breakpoints={breakpoints}
+                onSeekBreakpoint={seekReplay}
               />
             </>
           ) : null}
@@ -776,17 +901,26 @@ export function App() {
       {session ? (
         <aside
           className={`right-panel${
-            analysisOpen || renderPanelOpen ? "" : " is-collapsed"
+            analysisOpen || breakpointsOpen ? "" : " is-collapsed"
           }`}
-          aria-label="Render and analysis sidebar"
+          aria-label="Analysis and breakpoints sidebar"
         >
+          {analysisOpen || breakpointsOpen ? (
+            <div
+              className="right-panel__resize-handle"
+              role="separator"
+              aria-orientation="vertical"
+              aria-label="Resize sidebar"
+              onPointerDown={handleRightPanelResizeStart}
+            />
+          ) : null}
           <nav className="right-panel__tabs">
             <button
               type="button"
               className={analysisOpen ? "is-active" : ""}
               aria-pressed={analysisOpen}
               onClick={() => {
-                setRenderPanelOpen(false);
+                setBreakpointsOpen(false);
                 setAnalysisOpen((current) => !current);
               }}
             >
@@ -794,23 +928,23 @@ export function App() {
             </button>
             <button
               type="button"
-              className={renderPanelOpen ? "is-active" : ""}
-              aria-pressed={renderPanelOpen}
+              className={breakpointsOpen ? "is-active" : ""}
+              aria-pressed={breakpointsOpen}
               onClick={() => {
                 setAnalysisOpen(false);
-                setRenderPanelOpen((current) => !current);
+                setBreakpointsOpen((current) => !current);
               }}
             >
-              RENDER
+              BREAKPOINTS
             </button>
-            {analysisOpen || renderPanelOpen ? (
+            {analysisOpen || breakpointsOpen ? (
               <button
                 type="button"
                 className="right-panel__close"
                 aria-label="Close sidebar"
                 onClick={() => {
                   setAnalysisOpen(false);
-                  setRenderPanelOpen(false);
+                  setBreakpointsOpen(false);
                 }}
               >
                 ×
@@ -818,11 +952,14 @@ export function App() {
             ) : null}
           </nav>
           <div className="right-panel__body">
-            {renderPanelOpen ? (
-              <PerformanceTelemetry
-                quality={renderQuality}
-                viewportRef={viewportRef}
-                expanded={renderPanelOpen}
+            {breakpointsOpen ? (
+              <BreakpointsPanel
+                breakpoints={breakpoints}
+                currentTime={session.snapshot.currentTime}
+                duration={session.snapshot.duration}
+                onAdd={addBreakpointAtCurrentTime}
+                onSeek={seekReplay}
+                onRemove={removeBreakpoint}
               />
             ) : null}
             {analysisOpen && session ? (
@@ -839,7 +976,6 @@ export function App() {
                   onGuidedReview={startGuidedReview}
                   onAnalysisOverlay={setAnalysisOverlay}
                   onSeek={seekReplay}
-                  onClose={() => setAnalysisOpen(false)}
                 />
               </Suspense>
             ) : null}

@@ -20,6 +20,7 @@ describe("replay metadata", () => {
           ["MapName", "NeoTokyo_Arcade_P"],
           ["TeamSize", 3],
           ["Date", "2026-07-26 17-15-42"],
+          ["PlayerName", "Mirrorka"],
         ],
         game_type: { game_type: "Ranked" },
         season: { era: "FreeToPlay", number: 23 },
@@ -31,6 +32,7 @@ describe("replay metadata", () => {
       map: "NEO TOKYO",
       mode: "RANKED · 3V3",
       season: "S23",
+      ownerPlayerName: "Mirrorka",
     });
   });
 
@@ -48,6 +50,7 @@ describe("replay metadata", () => {
       map: "UNKNOWN MAP",
       mode: "MATCH",
       season: null,
+      ownerPlayerName: null,
     });
   });
 });

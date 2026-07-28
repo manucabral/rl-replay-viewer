@@ -130,9 +130,22 @@ export const PostMatchReportPanel = memo(function PostMatchReportPanel({
           <p>{report.summary}</p>
         </div>
         <b>
-          {Math.round(report.confidence * 100)}
-          <small>% CONFIDENCE</small>
+          {report.teamComparison.verdict}
+          <small>
+            {report.teamComparison.blueScore.toFixed(1)}–{report.teamComparison.orangeScore.toFixed(1)}
+          </small>
         </b>
+      </section>
+      <section className="report-comparison" aria-label="Team performance comparison">
+        {report.teamComparison.categories.map((category) => (
+          <article key={category.id} title={category.explanation}>
+            <span>{category.label}</span>
+            <strong>{category.blue.toFixed(0)}</strong>
+            <i><b style={{ width: `${category.blue}%` }} /><em style={{ width: `${category.orange}%` }} /></i>
+            <strong>{category.orange.toFixed(0)}</strong>
+            <small>{category.weight}%</small>
+          </article>
+        ))}
       </section>
 
       <div className="report-overview">
@@ -146,7 +159,7 @@ export const PostMatchReportPanel = memo(function PostMatchReportPanel({
           <div>
             {(
               [
-                ["pressure", "PRESSURE"],
+                ["pressure", "NEAR-BALL"],
                 ["blue", "BLUE"],
                 ["orange", "ORANGE"],
                 ["ball", "BALL"],
@@ -193,8 +206,8 @@ export const PostMatchReportPanel = memo(function PostMatchReportPanel({
               </select>
             </label>
             <div className={player.team === 1 ? "is-orange" : "is-blue"}>
-              <b>{player.rating}</b>
-              <span>RATING</span>
+              <b>{player.nativeScore}</b>
+              <span>RL SCORE</span>
             </div>
             <small>
               {player.averageSpeedKph} KM/H AVG · {player.lowBoostPercent}%
@@ -243,10 +256,6 @@ export const PostMatchReportPanel = memo(function PostMatchReportPanel({
           ))}
         </div>
       </section>
-      <footer className="report-disclaimer">
-        Estimated detections based on positions, speed, boost and replay
-        events; meant as review support, not an absolute judgment.
-      </footer>
     </div>
   );
 });

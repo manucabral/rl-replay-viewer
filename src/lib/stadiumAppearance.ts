@@ -53,7 +53,12 @@ export function createStadiumAppearancePlugin(): PlayerPlugin {
       depthWrite: material.depthWrite,
     });
 
-    if (/grass|field|pitch|turf|cesped/i.test(hint)) {
+    if (/rocket-league-mannfield/i.test(hint)) {
+      // This material already uses Rocket League's authored diffuse. Preserve
+      // its white markings instead of applying the generic grass tint.
+      material.roughness = 0.96;
+      material.metalness = 0;
+    } else if (/grass|field|pitch|turf|cesped/i.test(hint)) {
       material.color.multiply(new Color(0x8fc49a));
       material.roughness = 0.92;
       material.metalness = 0;

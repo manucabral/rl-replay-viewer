@@ -59,6 +59,7 @@ export interface ReplayMetadata {
   mode: string;
   date: string;
   season: string | null;
+  ownerPlayerName: string | null;
 }
 
 export type CameraMode = "orbit" | "free" | "ballOrbit" | "follow";

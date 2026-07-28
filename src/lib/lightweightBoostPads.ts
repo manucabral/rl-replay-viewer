@@ -1,14 +1,14 @@
 import {
+  AdditiveBlending,
   Color,
   CylinderGeometry,
   DynamicDrawUsage,
   IcosahedronGeometry,
   InstancedMesh,
-  Matrix4,
   MeshBasicMaterial,
   Object3D,
   RingGeometry,
-  Vector3,
+  type BufferGeometry,
   type ColorRepresentation,
   type Material,
 } from "three";
@@ -17,6 +17,7 @@ import type {
   PlayerPluginContext,
   PlayerRenderContext,
 } from "@rlrml/player";
+import { parsePskxStaticMesh } from "./pskxStaticMesh";
 
 type BoostPadEntity = {
   isBig: boolean;
@@ -29,7 +30,6 @@ interface PadInstance {
   instance: number;
   layers: PadLayer[];
   available: boolean;
-  visible: boolean;
 }
 
 interface PadLayer {
@@ -37,11 +37,25 @@ interface PadLayer {
   y: number;
 }
 
-const availableYellow = 0xffc400;
-const availableCore = 0xffff9a;
-const depletedYellow = 0x8f7008;
-const depletedCore = 0xd4aa16;
-const hiddenMatrix = new Matrix4().makeScale(0.0001, 0.0001, 0.0001);
+interface OriginalPadAssets {
+  small: BufferGeometry;
+  bigBase: BufferGeometry;
+  bigGlow: BufferGeometry;
+}
+
+const BOOST_PAD_ROOT = "models/boost-pads/";
+// The extracted UE3 mesh depends on a packed, multi-channel material graph.
+// Rendering it as a regular web material produces black geometry. Keep the
+// source assets archived, but use the yellow instanced representation until
+// that full material graph is reproduced.
+const USE_EXPERIMENTAL_ORIGINAL_MESHES = false;
+const availableSmall = 0xffd83d;
+const availableBig = 0xffb000;
+const availableSmallCore = 0xffffb5;
+const availableBigCore = 0xffe066;
+const depletedSmall = 0xa88b28;
+const depletedBig = 0x9f7618;
+const depletedCore = 0xc6a83c;
 const transformHelper = new Object3D();
 
 export type BoostCullingLevel = "full" | "adaptive" | "aggressive";
@@ -50,25 +64,71 @@ export interface LightweightBoostPadsPlugin extends PlayerPlugin {
   setCullingLevel: (level: BoostCullingLevel) => void;
 }
 
-const CULL_DISTANCE: Record<BoostCullingLevel, number> = {
-  full: 7600,
-  adaptive: 5600,
-  aggressive: 3800,
-};
-
 function createMaterial(color: ColorRepresentation, opacity = 1) {
   return new MeshBasicMaterial({
     color,
-    transparent: opacity < 1,
+    transparent: true,
     opacity,
-    depthWrite: opacity === 1,
+    depthWrite: false,
+    depthTest: false,
+    blending: AdditiveBlending,
+    vertexColors: true,
+    toneMapped: false,
+  });
+}
+
+function resolveAssetUrl(path: string, base: string | URL | undefined): string {
+  const root = new URL(String(base ?? "/"), window.location.href);
+  const normalized = root.href.endsWith("/") ? root.href : `${root.href}/`;
+  return new URL(path, normalized).href;
+}
+
+async function loadMesh(
+  path: string,
+  base: string | URL | undefined,
+): Promise<BufferGeometry> {
+  const response = await fetch(resolveAssetUrl(path, base));
+  if (!response.ok) {
+    throw new Error(`Boost-pad mesh request failed: ${response.status}`);
+  }
+  return parsePskxStaticMesh(await response.arrayBuffer()).geometry;
+}
+
+async function loadOriginalAssets(
+  context: PlayerPluginContext,
+): Promise<OriginalPadAssets> {
+  const base = context.options.assetBase;
+  const [small, bigBase, bigGlow] = await Promise.all([
+    loadMesh(`${BOOST_PAD_ROOT}BoostPad_Small_02_SM.pskx`, base),
+    loadMesh(`${BOOST_PAD_ROOT}BoostPad_Large.pskx`, base),
+    loadMesh(`${BOOST_PAD_ROOT}BoostPad_Large_Glow.pskx`, base),
+  ]);
+  return { small, bigBase, bigGlow };
+}
+
+function createOriginalMaterial(glow = false) {
+  return new MeshBasicMaterial({
+    color: 0xffffff,
+    // UE3's exported sheet is a packed material mask, not a conventional
+    // diffuse. The original mesh supplies the silhouette; the live instance
+    // color supplies an unambiguous yellow without black RGB channels.
+    map: null,
+    transparent: true,
+    opacity: glow ? 0.88 : 0.96,
+    depthWrite: false,
+    depthTest: false,
+    blending: AdditiveBlending,
     vertexColors: true,
     toneMapped: false,
   });
 }
 
 function createLayer(
-  geometry: CylinderGeometry | IcosahedronGeometry | RingGeometry,
+  geometry:
+    | BufferGeometry
+    | CylinderGeometry
+    | IcosahedronGeometry
+    | RingGeometry,
   material: Material,
   count: number,
   y: number,
@@ -76,7 +136,24 @@ function createLayer(
   const mesh = new InstancedMesh(geometry, material, count);
   mesh.instanceMatrix.setUsage(DynamicDrawUsage);
   mesh.frustumCulled = false;
+  mesh.renderOrder = 140;
   return { mesh, y };
+}
+
+function createOriginalLayer(
+  geometry: BufferGeometry,
+  count: number,
+  name: string,
+  glow = false,
+) {
+  const layer = createLayer(
+    geometry,
+    createOriginalMaterial(glow),
+    count,
+    0,
+  );
+  layer.mesh.name = name;
+  return layer;
 }
 
 function setInstanceTransform(
@@ -94,22 +171,22 @@ function updatePadColor(pad: PadInstance, force = false) {
   const available = pad.entity.isAvailable;
   if (!force && available === pad.available) return;
   pad.available = available;
-  const shell = available ? availableYellow : depletedYellow;
-  const core = available ? availableCore : depletedCore;
+  const shell = available
+    ? pad.entity.isBig
+      ? availableBig
+      : availableSmall
+    : pad.entity.isBig
+      ? depletedBig
+      : depletedSmall;
+  const core = available
+    ? pad.entity.isBig
+      ? availableBigCore
+      : availableSmallCore
+    : depletedCore;
   pad.layers.forEach((layer, index) => {
     layer.mesh.setColorAt(pad.instance, new Color(index === 0 ? shell : core));
     if (layer.mesh.instanceColor) layer.mesh.instanceColor.needsUpdate = true;
   });
-}
-
-function setPadVisible(pad: PadInstance, visible: boolean) {
-  if (pad.visible === visible) return false;
-  pad.visible = visible;
-  for (const layer of pad.layers) {
-    if (visible) setInstanceTransform(layer, pad.instance, pad.entity);
-    else layer.mesh.setMatrixAt(pad.instance, hiddenMatrix);
-  }
-  return true;
 }
 
 function teardownLayers(context: PlayerPluginContext, layers: PadLayer[]) {
@@ -131,46 +208,49 @@ function teardownLayers(context: PlayerPluginContext, layers: PadLayer[]) {
 export function createLightweightBoostPadsPlugin(): LightweightBoostPadsPlugin {
   let layers: PadLayer[] = [];
   let pads: PadInstance[] = [];
-  let cullingLevel: BoostCullingLevel = "adaptive";
-  let lastCullAt = Number.NEGATIVE_INFINITY;
-  const padPosition = new Vector3();
-  const projected = new Vector3();
+  let activePadMap: Map<number, BoostPadEntity> | null = null;
+  let setupGeneration = 0;
 
   const setup = (context: PlayerPluginContext) => {
-    const entities = Array.from(
-      (
-        context.player.adapter.boostPads as Map<number, BoostPadEntity>
-      ).values(),
-    );
+    const generation = ++setupGeneration;
+    if (layers.length) teardownLayers(context, layers);
+    layers = [];
+    pads = [];
+    const padMap = context.player.adapter.boostPads as Map<
+      number,
+      BoostPadEntity
+    >;
+    activePadMap = padMap;
+    const entities = Array.from(padMap.values());
     const small = entities.filter((pad) => !pad.isBig);
     const big = entities.filter((pad) => pad.isBig);
 
     const smallLayers = [
       createLayer(
-        new CylinderGeometry(45, 41, 7, 12),
-        createMaterial(0xffffff),
+        new CylinderGeometry(66, 59, 12, 18),
+        createMaterial(0xffffff, 1),
         small.length,
-        10,
+        19,
       ),
       createLayer(
-        new CylinderGeometry(25, 25, 8, 12),
-        createMaterial(0xffffff),
+        new CylinderGeometry(40, 40, 15, 18),
+        createMaterial(0xffffff, 1),
         small.length,
-        15,
+        27,
       ),
     ];
     const bigLayers = [
       createLayer(
-        new CylinderGeometry(74, 74, 5, 16),
-        createMaterial(0xffffff, 0.82),
+        new CylinderGeometry(104, 104, 8, 20),
+        createMaterial(0xffffff, 0.96),
         big.length,
-        6,
+        12,
       ),
       createLayer(
-        new IcosahedronGeometry(37, 1),
-        createMaterial(0xffffff, 0.9),
+        new IcosahedronGeometry(52, 1),
+        createMaterial(0xffffff, 1),
         big.length,
-        130,
+        148,
       ),
     ];
     smallLayers[0].mesh.name = "boost-pad-small-shell";
@@ -179,6 +259,9 @@ export function createLightweightBoostPadsPlugin(): LightweightBoostPadsPlugin {
     bigLayers[1].mesh.name = "boost-pad-big-core";
     layers = [...smallLayers, ...bigLayers];
     layers.forEach(({ mesh }) => context.scene.add(mesh));
+    if (context.container) {
+      context.container.dataset.boostPadDrawCalls = String(layers.length);
+    }
 
     const register = (entity: BoostPadEntity, index: number, padLayers: PadLayer[]) => {
       padLayers.forEach((layer) => setInstanceTransform(layer, index, entity));
@@ -187,7 +270,6 @@ export function createLightweightBoostPadsPlugin(): LightweightBoostPadsPlugin {
         instance: index,
         layers: padLayers,
         available: !entity.isAvailable,
-        visible: true,
       };
       updatePadColor(pad, true);
       pads.push(pad);
@@ -197,37 +279,77 @@ export function createLightweightBoostPadsPlugin(): LightweightBoostPadsPlugin {
     layers.forEach(({ mesh }) => {
       mesh.instanceMatrix.needsUpdate = true;
     });
+
+    if (!USE_EXPERIMENTAL_ORIGINAL_MESHES) {
+      if (context.container) {
+        context.container.dataset.boostPadSource =
+          "optimized-yellow-instanced";
+      }
+      return;
+    }
+
+    void loadOriginalAssets(context)
+      .then((assets) => {
+        if (generation !== setupGeneration) {
+          assets.small.dispose();
+          assets.bigBase.dispose();
+          assets.bigGlow.dispose();
+          return;
+        }
+
+        teardownLayers(context, layers);
+        const originalSmall = [
+          createOriginalLayer(
+            assets.small,
+            small.length,
+            "boost-pad-small-shell",
+          ),
+        ];
+        const originalBig = [
+          createOriginalLayer(
+            assets.bigBase,
+            big.length,
+            "boost-pad-big-shell",
+          ),
+          createOriginalLayer(
+            assets.bigGlow,
+            big.length,
+            "boost-pad-big-core",
+            true,
+          ),
+        ];
+        layers = [...originalSmall, ...originalBig];
+        layers.forEach(({ mesh }) => context.scene.add(mesh));
+        pads = [];
+        small.forEach((entity, index) =>
+          register(entity, index, originalSmall),
+        );
+        big.forEach((entity, index) => register(entity, index, originalBig));
+        layers.forEach(({ mesh }) => {
+          mesh.instanceMatrix.needsUpdate = true;
+        });
+        context.container.dataset.boostPadSource =
+          "rocket-league-eurostadium-static";
+        context.container.dataset.boostPadDrawCalls = String(layers.length);
+      })
+      .catch((error: unknown) => {
+        if (generation !== setupGeneration) return;
+        if (context.container) {
+          context.container.dataset.boostPadSource = "procedural-fallback";
+        }
+        console.warn("[BoostPads] Original assets unavailable.", error);
+      });
   };
 
   const update = (context: PlayerRenderContext) => {
-    for (const pad of pads) updatePadColor(pad);
-    const now = performance.now();
-    if (now - lastCullAt < 240) return;
-    lastCullAt = now;
-
-    const dirtyMeshes = new Set<InstancedMesh>();
-    for (const pad of pads) {
-      padPosition.set(
-        pad.entity.position.x,
-        pad.entity.isBig ? 130 : 15,
-        pad.entity.position.y,
-      );
-      const distance = context.camera.position.distanceTo(padPosition);
-      projected.copy(padPosition).project(context.camera);
-      const distanceLimit =
-        CULL_DISTANCE[cullingLevel] * (pad.entity.isAvailable ? 1 : 0.62);
-      const inView =
-        projected.z >= -1 &&
-        projected.z <= 1 &&
-        projected.x >= -1.18 &&
-        projected.x <= 1.18 &&
-        projected.y >= -1.2 &&
-        projected.y <= 1.2;
-      if (setPadVisible(pad, distance <= distanceLimit && inView)) {
-        for (const layer of pad.layers) dirtyMeshes.add(layer.mesh);
-      }
+    const currentPadMap = context.player.adapter.boostPads as Map<
+      number,
+      BoostPadEntity
+    >;
+    if (currentPadMap !== activePadMap) {
+      setup(context);
     }
-    for (const mesh of dirtyMeshes) mesh.instanceMatrix.needsUpdate = true;
+    for (const pad of pads) updatePadColor(pad);
   };
 
   return {
@@ -235,15 +357,20 @@ export function createLightweightBoostPadsPlugin(): LightweightBoostPadsPlugin {
     id: "boost-pads",
     setup,
     beforeRender: update,
-    setCullingLevel(nextLevel) {
-      cullingLevel = nextLevel;
-      lastCullAt = Number.NEGATIVE_INFINITY;
+    setCullingLevel(_nextLevel) {
+      // Four instanced meshes cover all 34 pads. Per-pad culling saved no draw
+      // calls and could hide the whole layout before camera matrices settled.
     },
     teardown(context) {
+      setupGeneration += 1;
       teardownLayers(context, layers);
       layers = [];
       pads = [];
-      lastCullAt = Number.NEGATIVE_INFINITY;
+      activePadMap = null;
+      if (context.container) {
+        delete context.container.dataset.boostPadSource;
+        delete context.container.dataset.boostPadDrawCalls;
+      }
     },
   };
 }

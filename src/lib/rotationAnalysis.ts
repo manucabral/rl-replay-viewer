@@ -2,8 +2,11 @@ import type {
   ReplayAnalysisDataset,
   ReplayAnalysisTrack,
 } from "./binaryMotion";
+import type { TacticalAnalysis } from "./tacticalAnalysis";
+import { isReplayTimeLive } from "./livePlay";
 
 export type RotationRole = "first" | "second" | "third";
+export type RotationFormat = "duel" | "doubles" | "standard" | "large";
 export type RotationFindingKind =
   | "no_last_man"
   | "crowding"
@@ -40,16 +43,20 @@ export interface PlayerRotationSummary {
 }
 
 export interface RotationAnalysis {
-  version: 1;
+  version: 2;
   sampleInterval: number;
+  teamSize: number;
+  format: RotationFormat;
   segments: RotationRoleSegment[];
   findings: RotationFinding[];
   players: PlayerRotationSummary[];
 }
 
 export const EMPTY_ROTATION_ANALYSIS: RotationAnalysis = {
-  version: 1,
+  version: 2,
   sampleInterval: 0.4,
+  teamSize: 0,
+  format: "standard",
   segments: [],
   findings: [],
   players: [],
@@ -74,6 +81,7 @@ function moveCursor(cursor: Cursor, time: number): number {
 export function analyzeRotations(
   dataset: ReplayAnalysisDataset,
   attackDirection: { blue: 1 | -1; orange: 1 | -1 },
+  tactical?: TacticalAnalysis,
 ): RotationAnalysis {
   const interval = 0.4;
   const cursors = dataset.players.map<Cursor>((track) => ({ track, base: 0 }));
@@ -97,6 +105,18 @@ export function analyzeRotations(
   const lastFinding = new Map<string, number>();
   const conditionSince = new Map<string, number>();
   let ballBase = 0;
+  const teamSize = Math.max(
+    dataset.players.filter((player) => player.team === 0).length,
+    dataset.players.filter((player) => player.team === 1).length,
+  );
+  const format: RotationFormat =
+    teamSize <= 1
+      ? "duel"
+      : teamSize === 2
+        ? "doubles"
+        : teamSize === 3
+          ? "standard"
+          : "large";
 
   const pushFinding = (
     kind: RotationFindingKind,
@@ -143,6 +163,15 @@ export function analyzeRotations(
   };
 
   for (let time = 0; time <= dataset.duration; time += interval) {
+    if (!isReplayTimeLive(dataset, time)) {
+      for (const [playerId, segment] of open) {
+        segment.end = time;
+        if (segment.end > segment.start) segments.push(segment);
+        open.delete(playerId);
+      }
+      conditionSince.clear();
+      continue;
+    }
     while (
       ballBase + dataset.ballStride < dataset.ball.length &&
       dataset.ball[ballBase + dataset.ballStride] <= time
@@ -179,7 +208,9 @@ export function analyzeRotations(
         (left, right) => right.attackProgress - left.attackProgress,
       );
       if (remaining.length === 1) {
-        roles.set(remaining[0].cursor.track.id, "third");
+        // In Doubles the second player is also the last man. Calling this
+        // player "third" makes 2v2 rotation advice fundamentally misleading.
+        roles.set(remaining[0].cursor.track.id, "second");
       } else if (remaining.length >= 2) {
         roles.set(remaining[0].cursor.track.id, "second");
         for (const position of remaining.slice(1)) {
@@ -195,22 +226,6 @@ export function analyzeRotations(
             previous.end = time;
             segments.push(previous);
             summaries.get(position.cursor.track.id)!.transitions += 1;
-            if (
-              previous.role === "third" &&
-              role === "first" &&
-              previous.end - previous.start < 2.5 &&
-              position.ballDistance < 1600
-            ) {
-              pushFinding(
-                "rotation_cut",
-                time,
-                team,
-                [position.cursor],
-                "Cut rotation",
-                `${position.cursor.track.name} went from last to first man without completing a support phase.`,
-                "medium",
-              );
-            }
           }
           open.set(position.cursor.track.id, {
             playerId: position.cursor.track.id,
@@ -237,15 +252,23 @@ export function analyzeRotations(
         positions.length >= 2 &&
         positions.every(
           (position) => position.attackProgress > ballProgress + 320,
-        );
+        ) &&
+        (!tactical ||
+          tactical.possessionSegments.some(
+            (segment) =>
+              segment.team === (team === 0 ? 1 : 0) &&
+              segment.end - segment.start >= 0.8 &&
+              time >= segment.start &&
+              time <= segment.end,
+          ));
       if (sustained(`no-last-${team}`, noLastMan, time, 1.2)) {
         pushFinding(
           "no_last_man",
           time,
           team,
           positions.map((position) => position.cursor),
-          "No last man",
-          "The whole team ended up ahead of the ball.",
+          "Review: no last defender",
+          "The whole team was ahead of the ball while the opponent had confirmed control.",
           "high",
         );
       }
@@ -279,8 +302,8 @@ export function analyzeRotations(
             time,
             team,
             closestPair.map((position) => position.cursor),
-            "Reduced spacing",
-            `Two teammates ended up ${Math.round(closestDistance / 100) / 10} m apart near the ball.`,
+            "Review: reduced spacing",
+            `Two teammates were ${Math.round(closestDistance / 100) / 10} m apart near the ball.`,
             "medium",
           );
         }
@@ -294,8 +317,10 @@ export function analyzeRotations(
   }
   segments.sort((left, right) => left.start - right.start);
   return {
-    version: 1,
+    version: 2,
     sampleInterval: interval,
+    teamSize,
+    format,
     segments,
     findings,
     players: [...summaries.values()],

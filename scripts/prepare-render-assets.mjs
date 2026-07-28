@@ -10,6 +10,7 @@ const source = path.join(
   "public",
 );
 const target = path.join(root, "assets-optimized");
+const localAssets = path.join(root, "assets");
 const basisSource = path.join(
   root,
   "node_modules",
@@ -28,6 +29,12 @@ await cp(source, target, {
   errorOnExist: false,
 });
 await cp(basisSource, path.join(target, "basis"), {
+  recursive: true,
+  force: true,
+});
+// Project-owned/static assets are kept outside the generated public directory
+// so a clean install can reproduce the exact replay visuals.
+await cp(localAssets, target, {
   recursive: true,
   force: true,
 });

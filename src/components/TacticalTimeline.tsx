@@ -20,7 +20,7 @@ const KIND_LABELS: Record<TacticalPlay["keyEventKind"], string> = {
   pass: "PASS",
   challenge: "CHALLENGE",
   center: "CENTER",
-  double_commit: "DOUBLE COMMIT",
+  double_commit: "POSSIBLE OVERLAP",
 };
 
 function TacticalThumbnail({ play }: { play: TacticalPlay }) {
@@ -72,11 +72,12 @@ export const TacticalTimeline = memo(function TacticalTimeline({
       <header className="tactical-timeline__summary">
         <div>
           <span>MATCH SEQUENCE</span>
-          <strong>{tactical.plays.length} COMPLETE PLAYS</strong>
+          <strong>{tactical.plays.length} REVIEW SEQUENCES</strong>
         </div>
         <small>
-          POSSESSION {tactical.possession.bluePercent.toFixed(0)} /{" "}
-          {tactical.possession.orangePercent.toFixed(0)}
+          CONTROL {tactical.possession.bluePercent.toFixed(0)} /{" "}
+          {tactical.possession.orangePercent.toFixed(0)} · COVERAGE{" "}
+          {tactical.possession.controlCoveragePercent.toFixed(0)}%
         </small>
       </header>
 
@@ -105,7 +106,7 @@ export const TacticalTimeline = memo(function TacticalTimeline({
       </div>
       <div className="possession-ribbon__legend">
         <span className="is-blue">BLUE</span>
-        <span>ESTIMATED POSSESSION</span>
+        <span>CONTROL WINDOWS · NEUTRAL INCLUDED</span>
         <span className="is-orange">ORANGE</span>
       </div>
 

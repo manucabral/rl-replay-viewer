@@ -73,6 +73,13 @@ export const GuidedReview = memo(function GuidedReview({
     () => tactical.contacts.filter((contact) => contact.playerId),
     [tactical.contacts],
   );
+  const highConfidenceContacts = useMemo(
+    () =>
+      tactical.contacts.filter(
+        (contact) => contact.playerId && contact.confidence >= 0.72,
+      ),
+    [tactical.contacts],
+  );
 
   return (
     <div className="guided-review">
@@ -115,19 +122,19 @@ export const GuidedReview = memo(function GuidedReview({
           <strong>{tactical.contacts.length}</strong>
         </div>
         <div>
-          <span>PLAYER RESOLVED</span>
-          <strong>{resolvedContacts.length}</strong>
+          <span>HIGH CONFIDENCE</span>
+          <strong>{highConfidenceContacts.length}</strong>
         </div>
         <p>
-          Native time and team · exact player when available; otherwise,
-          positional attribution with a confidence score.
+          {resolvedContacts.length} player attributions resolved. Native time
+          and team remain recorded facts; player attribution may be positional.
         </p>
       </section>
 
       <section className="rotation-summary">
         <header>
           <span>ROTATIONAL ROLES</span>
-          <strong>{rotations.findings.length} RISKS DETECTED</strong>
+          <strong>{rotations.findings.length} REVIEW CANDIDATES</strong>
         </header>
         <div>
           {rotations.players.map((player) => {
@@ -170,7 +177,7 @@ export const GuidedReview = memo(function GuidedReview({
       <div className="review-queue">
         <section>
           <header>
-            <span>ROTATION ERRORS</span>
+            <span>ROTATION REVIEW</span>
             <strong>{rotations.findings.length}</strong>
           </header>
           {rotations.findings.length ? (
@@ -193,13 +200,13 @@ export const GuidedReview = memo(function GuidedReview({
               </button>
             ))
           ) : (
-            <p>No clear rotational risks were detected.</p>
+            <p>No rotation candidates cleared the reliability gates.</p>
           )}
         </section>
 
         <section>
           <header>
-            <span>FULL PLAYS</span>
+            <span>REVIEW SEQUENCES</span>
             <strong>{tactical.plays.length}</strong>
           </header>
           {tactical.plays.map((play) => (

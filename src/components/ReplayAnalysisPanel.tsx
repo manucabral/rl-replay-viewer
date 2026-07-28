@@ -4,37 +4,33 @@ import type {
   ReplayPlayerInfo,
   ReplayTimelineEvent,
 } from "@rlrml/player";
-import { deriveReplayStats } from "../lib/replayStats";
-import { eventKindLabel, formatDuration } from "../lib/replays";
 import type { ReplayAnalysisDataset } from "../lib/binaryMotion";
-import {
-  analysisTrack,
-  intervalMetrics,
-  type PlayInterval,
-} from "../lib/analysisMetrics";
 import type { AnalysisOverlayOptions } from "../lib/analysisOverlay";
 import type { TacticalAnalysis } from "../lib/tacticalAnalysis";
 import type { PostMatchReport } from "../lib/postMatchReport";
-import { TacticalMap } from "./TacticalMap";
-import { TacticalTimeline } from "./TacticalTimeline";
-import { PostMatchReportPanel } from "./PostMatchReportPanel";
+import type { RotationAnalysis, RotationRole } from "../lib/rotationAnalysis";
+import { analyzeCoaching } from "../lib/coachingAnalysis";
+import { deriveReplayStats } from "../lib/replayStats";
+import { eventKindLabel, formatDuration } from "../lib/replays";
 import {
-  GuidedReview,
-  type GuidedReviewRequest,
-} from "./GuidedReview";
-import type { RotationAnalysis } from "../lib/rotationAnalysis";
+  computePlayerInsights,
+  resolveBoostEfficiency,
+} from "../lib/playerInsights";
 import { resolveCarVisual } from "../lib/carVisualFidelity";
+import { TacticalMap } from "./TacticalMap";
+import { BoostAnalysis } from "./BoostAnalysis";
+import { CoachingAnalysis } from "./CoachingAnalysis";
+import { GuidedReview, type GuidedReviewRequest } from "./GuidedReview";
+import { PostMatchReportPanel } from "./PostMatchReportPanel";
 
-type AnalysisTab =
-  | "stats"
-  | "events"
-  | "tactical"
-  | "timeline"
-  | "review"
-  | "report"
-  | "paths"
-  | "compare";
-type EventFilter = "all" | "goal" | "shot" | "save" | "demo";
+type AnalysisSection =
+  | "overview"
+  | "team"
+  | "players"
+  | "boost"
+  | "positioning"
+  | "decisions"
+  | "review";
 
 interface ReplayAnalysisPanelProps {
   replay: ReplayModel;
@@ -51,19 +47,65 @@ interface ReplayAnalysisPanelProps {
     options: AnalysisOverlayOptions,
   ) => void;
   onSeek: (time: number) => void;
-  onClose: () => void;
 }
 
-const EVENT_FILTERS: Array<{ value: EventFilter; label: string }> = [
-  { value: "all", label: "All" },
-  { value: "goal", label: "Goals" },
-  { value: "shot", label: "Shots" },
-  { value: "save", label: "Saves" },
-  { value: "demo", label: "Demos" },
+const SECTIONS: Array<{
+  id: AnalysisSection;
+  label: string;
+}> = [
+  { id: "overview", label: "Overview" },
+  { id: "team", label: "Team" },
+  { id: "players", label: "Players" },
+  { id: "boost", label: "Boost" },
+  { id: "positioning", label: "Positioning" },
+  { id: "decisions", label: "Decisions" },
+  { id: "review", label: "Review" },
 ];
+
+const DEFAULT_OVERLAY: AnalysisOverlayOptions = {
+  ball: true,
+  players: true,
+  pressure: false,
+  shots: true,
+  averages: true,
+};
+
+const ROLE_LABELS: Record<RotationRole, string> = {
+  first: "FIRST MAN",
+  second: "SECOND MAN",
+  third: "THIRD MAN",
+};
+
+function teamName(team: number) {
+  return team === 0 ? "BLUE" : "ORANGE";
+}
 
 function eventKey(event: ReplayTimelineEvent, index: number) {
   return event.id ?? `${event.kind}-${event.time}-${index}`;
+}
+
+function percentage(value: number) {
+  return `${Math.round(value)}%`;
+}
+
+function calloutLabel(item: { label?: string; title?: string }) {
+  return item.label ?? item.title ?? "Review";
+}
+
+function teamCategoryRead(report: PostMatchReport, team: 0 | 1) {
+  const ranked = report.teamComparison.categories
+    .map((category) => ({
+      ...category,
+      margin:
+        team === 0
+          ? category.blue - category.orange
+          : category.orange - category.blue,
+    }))
+    .sort((left, right) => right.margin - left.margin);
+  return {
+    strength: ranked[0] ?? null,
+    problem: ranked[ranked.length - 1] ?? null,
+  };
 }
 
 export const ReplayAnalysisPanel = memo(function ReplayAnalysisPanel({
@@ -78,58 +120,40 @@ export const ReplayAnalysisPanel = memo(function ReplayAnalysisPanel({
   onGuidedReview,
   onAnalysisOverlay,
   onSeek,
-  onClose,
 }: ReplayAnalysisPanelProps) {
-  const [tab, setTab] = useState<AnalysisTab>("stats");
-  const [filter, setFilter] = useState<EventFilter>("all");
+  const [section, setSection] = useState<AnalysisSection>("overview");
   const [overlayVisible, setOverlayVisible] = useState(false);
-  const [overlayOptions, setOverlayOptions] = useState<AnalysisOverlayOptions>({
-    ball: true,
-    players: true,
-    pressure: false,
-    shots: true,
-    averages: true,
-  });
-  const [comparePlayer, setComparePlayer] = useState(
-    () => analysis.players[0]?.id ?? "",
-  );
-  const [intervalA, setIntervalA] = useState<PlayInterval>(() => ({
-    start: Math.max(0, currentTime - 10),
-    end: Math.max(5, currentTime - 5),
-  }));
-  const [intervalB, setIntervalB] = useState<PlayInterval>(() => ({
-    start: Math.max(0, currentTime - 5),
-    end: Math.max(5, currentTime),
-  }));
+  const [overlayOptions, setOverlayOptions] =
+    useState<AnalysisOverlayOptions>(DEFAULT_OVERLAY);
   const stats = useMemo(() => deriveReplayStats(replay), [replay]);
+  const coaching = useMemo(
+    () =>
+      analyzeCoaching(
+        analysis,
+        tactical,
+        rotations,
+        replay.timelineEvents,
+      ),
+    [analysis, replay.timelineEvents, rotations, tactical],
+  );
+  const insights = useMemo(
+    () => computePlayerInsights(analysis, tactical),
+    [analysis, tactical],
+  );
+  const boostEfficiency = useMemo(
+    () => resolveBoostEfficiency(replay, analysis),
+    [analysis, replay],
+  );
   const rosterById = useMemo(
     () => new Map(roster.map((player) => [player.id, player])),
     [roster],
   );
-  const events = useMemo(
+  const reviewEvents = useMemo(
     () =>
-      replay.timelineEvents.filter(
-        (event) =>
-          ["goal", "assist", "shot", "save", "demo", "bookmark"].includes(
-            event.kind,
-          ) &&
-          (filter === "all" || event.kind === filter),
+      replay.timelineEvents.filter((event) =>
+        ["goal", "shot", "save", "demo"].includes(event.kind),
       ),
-    [filter, replay.timelineEvents],
-  );
-  const selectedTrack = useMemo(
-    () => analysisTrack(analysis, comparePlayer),
-    [analysis, comparePlayer],
-  );
-  const comparison = useMemo(
-    () =>
-      selectedTrack
-        ? {
-            a: intervalMetrics(selectedTrack, intervalA),
-            b: intervalMetrics(selectedTrack, intervalB),
-          }
-        : null,
-    [intervalA, intervalB, selectedTrack],
+    [replay.timelineEvents],
   );
 
   useEffect(() => {
@@ -137,327 +161,420 @@ export const ReplayAnalysisPanel = memo(function ReplayAnalysisPanel({
     return () => onAnalysisOverlay(false, overlayOptions);
   }, [onAnalysisOverlay, overlayOptions, overlayVisible]);
 
-  const updateOverlayOption = (key: keyof AnalysisOverlayOptions) => {
+  const toggleOverlay = (key: keyof AnalysisOverlayOptions) => {
     setOverlayOptions((current) => ({ ...current, [key]: !current[key] }));
   };
 
-  return (
-    <aside className="analysis-panel" aria-label="Replay analysis">
-      <header className="analysis-panel__head">
-        <div>
-          <span>MATCH INTELLIGENCE</span>
-          <strong>ANALYSIS</strong>
-        </div>
-        <nav aria-label="Analysis view">
-          <button
-            className={tab === "stats" ? "is-active" : ""}
-            onClick={() => setTab("stats")}
-          >
-            Stats
-          </button>
-          <button
-            className={tab === "events" ? "is-active" : ""}
-            onClick={() => setTab("events")}
-          >
-            Events
-          </button>
-          <button
-            className={tab === "tactical" ? "is-active" : ""}
-            onClick={() => setTab("tactical")}
-          >
-            Map
-          </button>
-          <button
-            className={tab === "timeline" ? "is-active" : ""}
-            onClick={() => setTab("timeline")}
-          >
-            Timeline
-          </button>
-          <button
-            className={tab === "report" ? "is-active" : ""}
-            onClick={() => setTab("report")}
-          >
-            Report
-          </button>
-          <button
-            className={tab === "review" ? "is-active" : ""}
-            onClick={() => setTab("review")}
-          >
-            Review
-          </button>
-          <button
-            className={tab === "paths" ? "is-active" : ""}
-            onClick={() => setTab("paths")}
-          >
-            Traces
-          </button>
-          <button
-            className={tab === "compare" ? "is-active" : ""}
-            onClick={() => setTab("compare")}
-          >
-            A/B
-          </button>
-          <button
-            className="analysis-panel__close"
-            aria-label="Close analysis panel"
-            title="Close"
-            onClick={onClose}
-          >
-            ×
-          </button>
-        </nav>
-      </header>
+  const matchFormat =
+    rotations.format === "doubles"
+      ? "2v2 DOUBLES"
+      : rotations.format === "standard"
+        ? "3v3 STANDARD"
+        : rotations.teamSize
+          ? `${rotations.teamSize}v${rotations.teamSize}`
+          : "FORMAT UNKNOWN";
+  const liveSeconds = tactical.possession.liveSeconds;
+  const score = [0, 1].map((team) =>
+    stats
+      .filter((player) => (player.isTeamZero ? 0 : 1) === team)
+      .reduce((total, player) => total + player.goals, 0),
+  );
 
-      {tab === "stats" ? (
-        <div className="stats-table">
-          <div className="stats-table__header">
-            <span>PLAYER</span>
-            <span>G</span>
-            <span>A</span>
-            <span>S</span>
-            <span>SV</span>
-            <span>D</span>
-          </div>
-          {stats.map((player) => {
-            const car = rosterById.get(player.id);
-            const visual = resolveCarVisual(car?.carName, car?.hitboxType);
-            return (
-                <div
-                  className={`stats-player ${
-                    player.isTeamZero ? "is-blue" : "is-orange"
-                  }`}
-                  key={player.id}
-                >
-                  <div>
-                    <strong>{player.name}</strong>
-                    <small>
-                      {car?.carName ?? "UNKNOWN CAR"} ·{" "}
-                      {visual.label} ·{" "}
-                      {player.maxSpeedKph} KM/H · {player.boostUsed} BOOST ·{" "}
-                      {player.boostPickups} PADS
-                    </small>
-                  </div>
-                  <span>{player.goals}</span>
-                  <span>{player.assists}</span>
-                  <span>{player.shots}</span>
-                  <span>{player.saves}</span>
-                  <span title={`Demolished ${player.deaths} times`}>
-                    {player.demos}
-                  </span>
-                </div>
-            );
-          })}
-          <footer className="stats-legend">
-            G GOAL · A ASSIST · S SHOT · SV SAVE · D DEMO
-          </footer>
-        </div>
-      ) : tab === "events" ? (
-        <div className="event-browser">
-          <div className="event-filters" aria-label="Filter events">
-            {EVENT_FILTERS.map((item) => (
-              <button
-                key={item.value}
-                className={filter === item.value ? "is-active" : ""}
-                onClick={() => setFilter(item.value)}
-              >
-                {item.label}
-              </button>
-            ))}
-          </div>
-          <div className="event-feed">
-            {events.length ? (
-              events.map((event, index) => {
-                const isPast = event.time <= currentTime;
-                return (
-                  <button
-                    key={eventKey(event, index)}
-                    className={`event-feed__item event-feed__item--${event.kind}${
-                      event.isTeamZero === false ? " is-orange" : ""
-                    }${isPast ? " is-past" : ""}`}
-                    onClick={() => onSeek(event.seekTime ?? event.time)}
-                  >
-                    <i>{event.shortLabel ?? event.kind.slice(0, 2)}</i>
-                    <span>
-                      <strong>{eventKindLabel(event.kind)}</strong>
-                      <small>
-                        {event.playerName ??
-                          event.secondaryPlayerName ??
-                          "Match event"}
-                      </small>
-                    </span>
-                    <time>{formatDuration(event.time)}</time>
-                  </button>
-                );
-              })
-            ) : (
-              <p className="event-feed__empty">No events of this type.</p>
-            )}
-          </div>
-        </div>
-      ) : tab === "tactical" ? (
-        <TacticalMap
-          dataset={analysis}
-          tactical={tactical}
-          currentTime={currentTime}
-          onSeek={onSeek}
-        />
-      ) : tab === "timeline" ? (
-        <TacticalTimeline
-          dataset={analysis}
-          tactical={tactical}
-          currentTime={currentTime}
-          onSeek={onSeek}
-        />
-      ) : tab === "report" ? (
-        <PostMatchReportPanel
-          report={report}
-          tactical={tactical}
-          onSeek={onSeek}
-        />
-      ) : tab === "review" ? (
-        <GuidedReview
-          tactical={tactical}
-          rotations={rotations}
-          duration={analysis.duration}
-          activeReviewId={activeReviewId}
-          onReview={onGuidedReview}
-        />
-      ) : tab === "paths" ? (
-        <div className="analysis-tools">
-          <div className="analysis-tools__intro">
-            <span>3D LAYER</span>
-            <strong>TRAILS AND PRESSURE</strong>
-            <p>
-              Optimized static geometry: does not recompute during playback.
-            </p>
-          </div>
+  return (
+    <aside className="analysis-workspace" aria-label="Replay analysis">
+      <nav className="analysis-workspace__nav" aria-label="Analysis sections">
+        {SECTIONS.map((item) => (
           <button
-            className={`analysis-master-toggle${
-              overlayVisible ? " is-active" : ""
-            }`}
-            onClick={() => setOverlayVisible((current) => !current)}
+            key={item.id}
+            type="button"
+            className={section === item.id ? "is-active" : ""}
+            onClick={() => setSection(item.id)}
+            aria-current={section === item.id ? "page" : undefined}
           >
-            <span>{overlayVisible ? "●" : "○"}</span>
-            {overlayVisible ? "LAYER VISIBLE" : "SHOW IN STADIUM"}
+            <span>{item.label}</span>
           </button>
-          <div className="analysis-option-grid">
-            {(
-              [
-                ["ball", "Ball", "White"],
-                ["players", "Players", "Blue / orange"],
-                ["pressure", "Pressure", "Red zones"],
-                ["shots", "Shots", "Yellow dots"],
-                ["averages", "Average position", "Green dots"],
-              ] as Array<[keyof AnalysisOverlayOptions, string, string]>
-            ).map(([key, label, detail]) => (
-              <button
-                key={key}
-                className={overlayOptions[key] ? "is-active" : ""}
-                onClick={() => updateOverlayOption(key)}
-              >
-                <span>{label}</span>
-                <small>{detail}</small>
-              </button>
-            ))}
-          </div>
-        </div>
-      ) : (
-        <div className="play-comparator">
-          <label>
-            PLAYER
-            <select
-              value={comparePlayer}
-              onChange={(event) => setComparePlayer(event.target.value)}
-            >
-              {analysis.players.map((track) => (
-                <option key={track.id} value={track.id}>
-                  {track.name}
-                </option>
+        ))}
+      </nav>
+
+      <main className="analysis-workspace__content">
+        {section === "overview" ? (
+          <div className="analysis-overview">
+            <section className="analysis-scoreboard">
+              <article className="is-blue">
+                <span>BLUE</span>
+                <strong>{score[0]}</strong>
+                <small>{percentage(tactical.possession.bluePercent)} CONTROL</small>
+              </article>
+              <div>
+                <span>FINAL</span>
+                <strong>VS</strong>
+                <small>{matchFormat}</small>
+              </div>
+              <article className="is-orange">
+                <span>ORANGE</span>
+                <strong>{score[1]}</strong>
+                <small>{percentage(tactical.possession.orangePercent)} CONTROL</small>
+              </article>
+            </section>
+
+            <section className={`analysis-verdict is-${report.teamComparison.verdict.toLowerCase().replaceAll(" ", "-")}`}>
+              <div>
+                <span>PERFORMANCE VERDICT</span>
+                <strong>{report.teamComparison.verdict}</strong>
+                <small>
+                  {report.teamComparison.blueScore.toFixed(1)} BLUE ·{" "}
+                  {report.teamComparison.orangeScore.toFixed(1)} ORANGE
+                </small>
+              </div>
+              <div className="analysis-verdict__categories">
+                {report.teamComparison.categories.map((category) => (
+                  <article key={category.id} title={category.explanation}>
+                    <span>{category.label}</span>
+                    <i>
+                      <b style={{ width: `${category.blue}%` }} />
+                      <em style={{ width: `${category.orange}%` }} />
+                    </i>
+                    <small>{category.weight}%</small>
+                  </article>
+                ))}
+              </div>
+            </section>
+
+            <section className="analysis-briefing">
+              <div className="analysis-briefing__lead">
+                <span>MATCH READ</span>
+                <h2>{report.headline}</h2>
+                <p>{report.summary}</p>
+              </div>
+              <div className="analysis-callouts">
+                <article>
+                  <span>WHAT WORKED</span>
+                  {(report.strengths.length
+                    ? report.strengths
+                    : coaching.strengths
+                  )
+                    .slice(0, 3)
+                    .map((item) => (
+                      <div key={`${calloutLabel(item)}-${item.detail}`}>
+                        <strong>{calloutLabel(item)}</strong>
+                        <small>{item.detail}</small>
+                      </div>
+                    ))}
+                </article>
+                <article className="is-review">
+                  <span>NEXT REVIEW</span>
+                  {(report.errors.length ? report.errors : coaching.priorities)
+                    .slice(0, 3)
+                    .map((item) => (
+                      <div key={`${calloutLabel(item)}-${item.detail}`}>
+                        <strong>{calloutLabel(item)}</strong>
+                        <small>{item.detail}</small>
+                      </div>
+                    ))}
+                </article>
+              </div>
+            </section>
+
+            <section className="analysis-team-reads">
+              {([0, 1] as const).map((team) => {
+                const read = teamCategoryRead(report, team);
+                return (
+                  <article key={team} className={team === 0 ? "is-blue" : "is-orange"}>
+                    <header>{teamName(team)}</header>
+                    <div>
+                      <span>MAIN STRENGTH</span>
+                      <strong>{read.strength?.label ?? "Even profile"}</strong>
+                      <small>{read.strength?.explanation}</small>
+                    </div>
+                    <div>
+                      <span>MAIN PROBLEM</span>
+                      <strong>{read.problem?.label ?? "No clear weakness"}</strong>
+                      <small>{read.problem?.explanation}</small>
+                    </div>
+                  </article>
+                );
+              })}
+            </section>
+
+            <section className="analysis-key-moments">
+              <span>KEY MOMENTS</span>
+              {report.moments.slice(0, 3).map((moment) => (
+                <button
+                  key={moment.id}
+                  type="button"
+                  onClick={() => onSeek(Math.max(0, moment.time - 1.5))}
+                >
+                  <time>{formatDuration(moment.time)}</time>
+                  <strong>{moment.label}</strong>
+                  <small>{moment.detail}</small>
+                </button>
               ))}
-            </select>
-          </label>
-          <div className="compare-intervals">
-            {[
-              ["A", intervalA, setIntervalA],
-              ["B", intervalB, setIntervalB],
-            ].map(([label, interval, setter]) => {
-              const value = interval as PlayInterval;
-              const update = setter as React.Dispatch<
-                React.SetStateAction<PlayInterval>
-              >;
-              return (
-                <fieldset key={label as string}>
-                  <legend>PLAY {label as string}</legend>
-                  <label>
-                    FROM
-                    <input
-                      type="number"
-                      min="0"
-                      max={analysis.duration}
-                      step="0.1"
-                      value={value.start.toFixed(1)}
-                      onChange={(event) =>
-                        update((current) => ({
-                          ...current,
-                          start: Number(event.target.value),
-                        }))
-                      }
-                    />
-                  </label>
-                  <label>
-                    TO
-                    <input
-                      type="number"
-                      min="0"
-                      max={analysis.duration}
-                      step="0.1"
-                      value={value.end.toFixed(1)}
-                      onChange={(event) =>
-                        update((current) => ({
-                          ...current,
-                          end: Number(event.target.value),
-                        }))
-                      }
-                    />
-                  </label>
-                  <button
-                    onClick={() =>
-                      update({
-                        start: Math.max(0, currentTime - 5),
-                        end: currentTime,
-                      })
-                    }
+            </section>
+          </div>
+        ) : null}
+
+        {section === "team" ? (
+          <div className="analysis-team">
+            <header className="analysis-section-title">
+              <span>TEAM STRUCTURE / {matchFormat}</span>
+              <h2>Production, control & rotation</h2>
+            </header>
+            <div className="analysis-team-grid">
+              {coaching.production.map((production, team) => {
+                const possession = coaching.possession[team];
+                return (
+                  <article
+                    key={production.team}
+                    className={team === 0 ? "is-blue" : "is-orange"}
                   >
-                    USE LAST 5 S
-                  </button>
-                </fieldset>
-              );
-            })}
-          </div>
-          {comparison ? (
-            <div className="compare-results">
-              {[
-                ["Speed", comparison.a.averageSpeedKph, comparison.b.averageSpeedKph, "km/h"],
-                ["Boost used", comparison.a.boostUsed, comparison.b.boostUsed, ""],
-                ["Distance", comparison.a.distanceMeters, comparison.b.distanceMeters, "m"],
-                ["X position", comparison.a.averagePosition.x, comparison.b.averagePosition.x, "m"],
-                ["Y position", comparison.a.averagePosition.y, comparison.b.averagePosition.y, "m"],
-              ].map(([label, a, b, unit]) => (
-                <div key={label as string}>
-                  <span>{label as string}</span>
-                  <strong>{(a as number).toFixed(1)} {unit as string}</strong>
-                  <i>
-                    {((b as number) - (a as number)) >= 0 ? "+" : ""}
-                    {((b as number) - (a as number)).toFixed(1)}
-                  </i>
-                  <strong>{(b as number).toFixed(1)} {unit as string}</strong>
-                </div>
-              ))}
-              <footer><b>A</b> BASE · <i>Δ</i> DIFFERENCE · <b>B</b> COMPARED</footer>
+                    <header>
+                      <span>{teamName(team)} TEAM</span>
+                      <strong>{production.goals}</strong>
+                      <small>GOALS / {production.shots} SHOTS</small>
+                    </header>
+                    <dl>
+                      <div><dt>Conversion</dt><dd>{percentage(production.conversionPercent)}</dd></div>
+                      <div><dt>Saves</dt><dd>{production.saves}</dd></div>
+                      <div><dt>Demos</dt><dd>{production.demos}</dd></div>
+                      <div><dt>Passes</dt><dd>{production.passes}</dd></div>
+                      <div><dt>Centers</dt><dd>{production.centers}</dd></div>
+                      <div><dt>Possessions</dt><dd>{possession.possessions}</dd></div>
+                      <div><dt>Avg. control</dt><dd>{possession.averageSeconds.toFixed(1)}s</dd></div>
+                      <div><dt>Quick turnovers</dt><dd>{possession.quickTurnovers}</dd></div>
+                    </dl>
+                  </article>
+                );
+              })}
             </div>
-          ) : null}
-        </div>
-      )}
+            <section className="analysis-rotation-board">
+              <header>
+                <span>ROTATION LOAD</span>
+                <strong>{matchFormat}</strong>
+              </header>
+              <div>
+                {rotations.players.map((player) => {
+                  const total = Math.max(
+                    0.1,
+                    player.firstSeconds +
+                      player.secondSeconds +
+                      player.thirdSeconds,
+                  );
+                  const roles: Array<[RotationRole, number]> = [
+                    ["first", player.firstSeconds],
+                    ["second", player.secondSeconds],
+                    ["third", player.thirdSeconds],
+                  ];
+                  return (
+                    <article
+                      key={player.playerId}
+                      className={player.team === 0 ? "is-blue" : "is-orange"}
+                    >
+                      <header>
+                        <strong>{player.playerName}</strong>
+                        <small>{player.transitions} ROLE CHANGES</small>
+                      </header>
+                      {roles
+                        .filter(([role]) =>
+                          rotations.format === "doubles" ? role !== "third" : true,
+                        )
+                        .map(([role, seconds]) => (
+                          <div key={role}>
+                            <span>
+                              {role === "second" && rotations.format === "doubles"
+                                ? "LAST MAN"
+                                : ROLE_LABELS[role]}
+                            </span>
+                            <i><b style={{ width: `${(seconds / total) * 100}%` }} /></i>
+                            <strong>{percentage((seconds / total) * 100)}</strong>
+                          </div>
+                        ))}
+                    </article>
+                  );
+                })}
+              </div>
+            </section>
+          </div>
+        ) : null}
+
+        {section === "players" ? (
+          <div className="analysis-players">
+            <header className="analysis-section-title">
+              <span>PLAYER REPORTS</span>
+              <h2>Output, movement & support</h2>
+            </header>
+            <div className="analysis-player-grid">
+              {stats.map((player) => {
+                const insight = insights[player.id];
+                const efficiency = boostEfficiency[player.id];
+                const car = rosterById.get(player.id);
+                const visual = resolveCarVisual(car?.carName, car?.hitboxType);
+                const coachingPlayer = coaching.players.find(
+                  (item) => item.playerId === player.id,
+                );
+                const reportPlayer = report.players.find(
+                  (item) => item.playerId === player.id,
+                );
+                return (
+                  <article
+                    key={player.id}
+                    className={player.isTeamZero ? "is-blue" : "is-orange"}
+                  >
+                    <header>
+                      <div>
+                        <span>{player.isTeamZero ? "BLUE" : "ORANGE"}</span>
+                        <h3>{player.name}</h3>
+                        <small>{car?.carName ?? "UNKNOWN CAR"} · {visual.label}</small>
+                      </div>
+                      <strong>{player.score}<small>SCORE</small></strong>
+                    </header>
+                    <div className="analysis-player-production">
+                      <span><b>{player.goals}</b>GOALS</span>
+                      <span><b>{player.assists}</b>ASSISTS</span>
+                      <span><b>{player.shots}</b>SHOTS</span>
+                      <span><b>{player.saves}</b>SAVES</span>
+                      <span><b>{player.demos}</b>DEMOS</span>
+                    </div>
+                    <dl>
+                      <div><dt>Contacts / dodge</dt><dd>{reportPlayer?.metrics.contacts ?? 0} / {reportPlayer?.metrics.dodgeContacts ?? 0}</dd></div>
+                      <div><dt>Control</dt><dd>{(reportPlayer?.metrics.controlledSeconds ?? 0).toFixed(1)}s</dd></div>
+                      <div><dt>Challenges won</dt><dd>{reportPlayer?.metrics.challengesWon ?? 0}</dd></div>
+                      <div><dt>Passes / centers</dt><dd>{reportPlayer?.metrics.passes ?? 0} / {reportPlayer?.metrics.centers ?? 0}</dd></div>
+                      <div><dt>Avg / max speed</dt><dd>{(reportPlayer?.metrics.averageSpeedKph ?? 0).toFixed(0)} / {player.maxSpeedKph} km/h</dd></div>
+                      <div><dt>Shot avg / max</dt><dd>{player.averageShotSpeedKph.toFixed(0)} / {player.maxShotSpeedKph.toFixed(0)} km/h</dd></div>
+                      <div><dt>Air / ground</dt><dd>{(reportPlayer?.metrics.aerialSeconds ?? 0).toFixed(0)} / {(reportPlayer?.metrics.groundSeconds ?? 0).toFixed(0)}s</dd></div>
+                      <div><dt>Recovery quick / slow</dt><dd>{reportPlayer?.metrics.quickRecoveries ?? 0} / {reportPlayer?.metrics.slowRecoveries ?? 0}</dd></div>
+                      <div><dt>Ball / teammate</dt><dd>{(reportPlayer?.metrics.averageBallDistanceMeters ?? 0).toFixed(1)} / {(reportPlayer?.metrics.averageTeammateDistanceMeters ?? 0).toFixed(1)} m</dd></div>
+                      <div><dt>Shooting</dt><dd>{percentage(player.shootingPercent)}</dd></div>
+                      <div><dt>Max speed</dt><dd>{player.maxSpeedKph} km/h</dd></div>
+                      <div><dt>Distance</dt><dd>{insight?.distanceMeters.toFixed(0) ?? "—"} m</dd></div>
+                      <div><dt>Supersonic</dt><dd>{percentage(insight?.supersonicPercent ?? 0)}</dd></div>
+                      <div><dt>Behind ball</dt><dd>{percentage(coachingPlayer?.behindBallPercent ?? 0)}</dd></div>
+                      <div><dt>Pad efficiency</dt><dd>{percentage(efficiency?.efficiencyPercent ?? 100)}</dd></div>
+                      <div><dt>Big / small pads</dt><dd>{efficiency?.bigPadPickups ?? player.bigBoostPickups} / {efficiency?.smallPadPickups ?? Math.max(0, player.boostPickups - player.bigBoostPickups)}</dd></div>
+                      <div><dt>Wasted / avg boost</dt><dd>{(efficiency?.wastedUnits ?? 0).toFixed(0)} / {(reportPlayer?.metrics.averageBoost ?? 0).toFixed(0)}</dd></div>
+                    </dl>
+                    <footer>
+                      <span>FIELD OCCUPANCY</span>
+                      <div>
+                        <i className="is-def" style={{ width: `${insight?.defensiveThirdPercent ?? 0}%` }} />
+                        <i className="is-mid" style={{ width: `${insight?.neutralThirdPercent ?? 0}%` }} />
+                        <i className="is-off" style={{ width: `${insight?.offensiveThirdPercent ?? 0}%` }} />
+                      </div>
+                      <small>DEF / MID / OFF</small>
+                    </footer>
+                  </article>
+                );
+              })}
+            </div>
+          </div>
+        ) : null}
+
+        {section === "boost" ? (
+          <BoostAnalysis replay={replay} analysis={analysis} />
+        ) : null}
+
+        {section === "positioning" ? (
+          <div className="analysis-positioning">
+            <header className="analysis-section-title">
+              <span>SPATIAL REVIEW</span>
+              <h2>Heatmaps, movement & spacing</h2>
+              <p>Time-weighted field occupation with live locations and the full 34-pad Soccar layout.</p>
+            </header>
+            <div className="analysis-positioning__layout">
+              <TacticalMap
+                dataset={analysis}
+                tactical={tactical}
+                currentTime={currentTime}
+                onSeek={onSeek}
+              />
+              <aside className="analysis-overlay-control">
+                <header>
+                  <span>STADIUM LAYER</span>
+                  <strong>3D PATHING</strong>
+                </header>
+                <button
+                  type="button"
+                  className={overlayVisible ? "is-active" : ""}
+                  onClick={() => setOverlayVisible((visible) => !visible)}
+                >
+                  <i /> {overlayVisible ? "VISIBLE IN REPLAY" : "SHOW IN REPLAY"}
+                </button>
+                {(
+                  [
+                    ["ball", "Ball trail", "Possession route"],
+                    ["players", "Player trails", "Movement routes"],
+                    ["pressure", "Pressure", "Near-ball clusters"],
+                    ["shots", "Shots", "Shot origin"],
+                    ["averages", "Average position", "Team shape"],
+                  ] as Array<[keyof AnalysisOverlayOptions, string, string]>
+                ).map(([key, label, detail]) => (
+                  <label key={key}>
+                    <input
+                      type="checkbox"
+                      checked={overlayOptions[key]}
+                      onChange={() => toggleOverlay(key)}
+                    />
+                    <span><strong>{label}</strong><small>{detail}</small></span>
+                  </label>
+                ))}
+              </aside>
+            </div>
+          </div>
+        ) : null}
+
+        {section === "decisions" ? (
+          <CoachingAnalysis
+            dataset={analysis}
+            tactical={tactical}
+            rotations={rotations}
+            timeline={replay.timelineEvents}
+            onSeek={onSeek}
+          />
+        ) : null}
+
+        {section === "review" ? (
+          <div className="analysis-review">
+            <header className="analysis-section-title">
+              <span>VOD REVIEW</span>
+              <h2>Evidence before conclusions</h2>
+              <p>Open the play three seconds early, verify the read, then turn it into one actionable adjustment.</p>
+            </header>
+            <div className="analysis-review__grid">
+              <GuidedReview
+                tactical={tactical}
+                rotations={rotations}
+                duration={analysis.duration}
+                activeReviewId={activeReviewId}
+                onReview={onGuidedReview}
+              />
+              <section className="analysis-event-ledger">
+                <header>
+                  <span>MATCH LEDGER</span>
+                  <strong>{reviewEvents.length} NATIVE EVENTS</strong>
+                </header>
+                <div>
+                  {reviewEvents.map((event, index) => (
+                    <button
+                      key={eventKey(event, index)}
+                      type="button"
+                      className={event.isTeamZero === false ? "is-orange" : "is-blue"}
+                      onClick={() => onSeek(event.seekTime ?? event.time)}
+                    >
+                      <time>{formatDuration(event.time)}</time>
+                      <span>
+                        <strong>{eventKindLabel(event.kind)}</strong>
+                        <small>{event.playerName ?? event.secondaryPlayerName ?? "Match event"}</small>
+                      </span>
+                      <i>↗</i>
+                    </button>
+                  ))}
+                </div>
+              </section>
+            </div>
+            <PostMatchReportPanel report={report} tactical={tactical} onSeek={onSeek} />
+          </div>
+        ) : null}
+      </main>
     </aside>
   );
 });

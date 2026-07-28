@@ -1,21 +1,18 @@
 import { useMemo } from "react";
 import type {
-  CameraPlugin,
   PlayerSnapshot,
   ReplayModel,
   ReplayPlayer,
 } from "@rlrml/player";
 import type { CameraMode } from "../types";
+import type { ReplayBreakpoint } from "../lib/replayBreakpoints";
 import {
   eventKindLabel,
   formatDuration,
 } from "../lib/replays";
 import {
-  BackIcon,
   CameraIcon,
-  CrosshairIcon,
   ExpandIcon,
-  ForwardIcon,
   PauseIcon,
   PlayIcon,
 } from "./Icons";
@@ -25,34 +22,37 @@ interface PlaybackControlsProps {
   replay: ReplayModel;
   snapshot: PlayerSnapshot;
   cameraMode: CameraMode;
-  ballCam: boolean | null;
   onCameraMode: (mode: CameraMode) => void;
   onFollowPlayer: (id: string | null) => void;
-  onBallCam: (value: boolean | null) => void;
   directorEnabled: boolean;
   onDirector: () => void;
+  drawingActive: boolean;
+  onToggleDrawing: () => void;
+  soundEnabled: boolean;
+  onToggleSound: () => void;
   onFullscreen: () => void;
+  breakpoints: ReplayBreakpoint[];
+  onSeekBreakpoint: (time: number) => void;
 }
 
 const PLAYBACK_RATES = [0.25, 0.5, 1, 2];
-
-function cameraPlugin(player: ReplayPlayer): CameraPlugin | null {
-  return (player.getPlugins().find((plugin) => plugin.id === "camera") ??
-    null) as CameraPlugin | null;
-}
 
 export function PlaybackControls({
   player,
   replay,
   snapshot,
   cameraMode,
-  ballCam,
   onCameraMode,
   onFollowPlayer,
-  onBallCam,
   directorEnabled,
   onDirector,
+  drawingActive,
+  onToggleDrawing,
+  soundEnabled,
+  onToggleSound,
   onFullscreen,
+  breakpoints,
+  onSeekBreakpoint,
 }: PlaybackControlsProps) {
   const eventMarkers = useMemo(
     () =>
@@ -76,21 +76,14 @@ export function PlaybackControls({
   const nextEvent = eventMarkers.find(
     (event) => event.time > snapshot.currentTime + 0.25,
   );
-  const ballCamLabel =
-    ballCam === null ? "AUTO" : ballCam ? "BALL" : "CAR";
-
-  function cycleBallCam() {
-    const next = ballCam === null ? true : ballCam ? false : null;
-    cameraPlugin(player)?.setBallCam(next);
-    player.setBallCamEnabled(next);
-    onBallCam(next);
-  }
-
   return (
     <div className="playback-console">
       <div className="timeline-row">
         <span className="timeline-time">
-          {formatDuration(snapshot.currentTime, true)}
+          <small>TIME</small>
+          <b>{formatDuration(snapshot.currentTime, true)}</b>
+          <i>/</i>
+          <span>{formatDuration(snapshot.duration)}</span>
         </span>
         <div className="timeline-shell">
           <input
@@ -125,35 +118,32 @@ export function PlaybackControls({
                 onClick={() => player.seek(event.seekTime ?? event.time)}
               />
             ))}
+            {breakpoints.map((breakpoint) => (
+              <button
+                key={breakpoint.id}
+                type="button"
+                className="event-marker event-marker--breakpoint"
+                style={{
+                  left: `${(breakpoint.time / Math.max(snapshot.duration, 0.01)) * 100}%`,
+                }}
+                title={`${breakpoint.label} · ${formatDuration(breakpoint.time)}`}
+                aria-label={`Go to ${breakpoint.label} at ${formatDuration(breakpoint.time)}`}
+                onClick={() => onSeekBreakpoint(breakpoint.time)}
+              />
+            ))}
           </div>
         </div>
-        <span className="timeline-time">
-          {formatDuration(snapshot.duration)}
-        </span>
       </div>
 
       <div className="control-row">
         <div className="transport-controls">
-          <button
-            className="icon-button"
-            aria-label="Previous frame"
-            onClick={() => player.stepBackwardFrame()}
-          >
-            <BackIcon />
-          </button>
           <button
             className="play-button"
             aria-label={snapshot.playing ? "Pause" : "Play"}
             onClick={() => player.togglePlayback()}
           >
             {snapshot.playing ? <PauseIcon /> : <PlayIcon />}
-          </button>
-          <button
-            className="icon-button"
-            aria-label="Next frame"
-            onClick={() => player.stepForwardFrame()}
-          >
-            <ForwardIcon />
+            <span>{snapshot.playing ? "PAUSE" : "PLAY"}</span>
           </button>
         </div>
         <div className="timeline-event-nav">
@@ -165,7 +155,7 @@ export function PlaybackControls({
               player.seek(previousEvent.seekTime ?? previousEvent.time)
             }
           >
-            ‹ EVENT
+            ‹ PREV
           </button>
           <button
             aria-label="Next event"
@@ -174,11 +164,12 @@ export function PlaybackControls({
               nextEvent && player.seek(nextEvent.seekTime ?? nextEvent.time)
             }
           >
-            EVENT ›
+            NEXT ›
           </button>
         </div>
 
         <div className="speed-controls" aria-label="Speed">
+          <span className="control-label">SPEED</span>
           {PLAYBACK_RATES.map((rate) => (
             <button
               key={rate}
@@ -223,14 +214,6 @@ export function PlaybackControls({
             ))}
           </select>
           <button
-            className={`ballcam-button${ballCam === true ? " is-active" : ""}`}
-            onClick={cycleBallCam}
-            title="Toggle between auto, ball and car camera (B)"
-          >
-            <CrosshairIcon />
-            {ballCamLabel}
-          </button>
-          <button
             className={`director-button${directorEnabled ? " is-active" : ""}`}
             aria-pressed={directorEnabled}
             aria-label="Automatic director"
@@ -238,7 +221,25 @@ export function PlaybackControls({
             onClick={onDirector}
           >
             <i />
-            DIR
+            DIRECTOR
+          </button>
+          <button
+            className={`draw-button${drawingActive ? " is-active" : ""}`}
+            aria-pressed={drawingActive}
+            aria-label={drawingActive ? "Stop drawing" : "Draw on the replay"}
+            title="Draw over the replay"
+            onClick={onToggleDrawing}
+          >
+            ✎ DRAW
+          </button>
+          <button
+            className={`sound-button${soundEnabled ? " is-active" : ""}`}
+            aria-pressed={soundEnabled}
+            aria-label={soundEnabled ? "Mute replay sounds" : "Enable replay sounds"}
+            title="Original replay sounds"
+            onClick={onToggleSound}
+          >
+            {soundEnabled ? "◖))" : "◖×"} SOUND
           </button>
         </div>
 
@@ -248,6 +249,7 @@ export function PlaybackControls({
           onClick={onFullscreen}
         >
           <ExpandIcon />
+          <span>FULLSCREEN</span>
         </button>
       </div>
     </div>

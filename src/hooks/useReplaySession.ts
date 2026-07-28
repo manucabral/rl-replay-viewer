@@ -32,12 +32,18 @@ import { createCulledBoostTrailsPlugin } from "../lib/culledBoostTrails";
 import { createCameraCollisionPlugin } from "../lib/cameraCollision";
 import { createRecordedCameraLookPlugin } from "../lib/recordedCameraLook";
 import { createStadiumAppearancePlugin } from "../lib/stadiumAppearance";
+import { createRocketLeagueFieldPlugin } from "../lib/rocketLeagueField";
 import { createBakedLightingPlugin } from "../lib/bakedLighting";
 import { createCarPbrMaterialsPlugin } from "../lib/carPbrMaterials";
 import { createTextureCompressionPlugin } from "../lib/textureCompression";
 import { createContactShadowsPlugin } from "../lib/contactShadows";
 import { createBallAndGrassPbrPlugin } from "../lib/ballAndGrassPbr";
 import { createFlickCameraStabilizerPlugin } from "../lib/flickCameraStabilizer";
+import { createPostProcessingPlugin } from "../lib/postProcessing";
+import {
+  createReplayAudioPlugin,
+  type ReplayAudioPlugin,
+} from "../lib/replayAudio";
 import {
   createAnalysisOverlayPlugin,
   type AnalysisOverlayPlugin,
@@ -250,7 +256,13 @@ export function useReplaySession(
           parsed.motionDescriptor,
           parsed.motionBuffer,
         );
-        const analysis = adapter.buildAnalysisDataset();
+        const analysis = adapter.buildAnalysisDataset(4000);
+        const replayAnalysisMeta = parsed.replay as typeof parsed.replay & {
+          analysisLiveIntervals?: typeof analysis.liveIntervals;
+          analysisLiveDuration?: number;
+        };
+        analysis.liveIntervals = replayAnalysisMeta.analysisLiveIntervals;
+        analysis.liveDuration = replayAnalysisMeta.analysisLiveDuration;
         const tactical =
           (
             parsed.replay as typeof parsed.replay & {
@@ -313,6 +325,13 @@ export function useReplaySession(
                   (plugin) => plugin.id === "analysis-overlay",
                 ) as AnalysisOverlayPlugin | undefined
             )?.setDataset(analysis);
+            (
+              player
+                .getPlugins()
+                .find(
+                  (plugin) => plugin.id === "replay-audio",
+                ) as ReplayAudioPlugin | undefined
+            )?.setReplayData(parsed.replay, tactical.contacts);
           } else {
             player = new engine.ReplayPlayer(
               viewport,
@@ -329,13 +348,17 @@ export function useReplaySession(
               plugins: [
                 engine.createCameraPlugin(),
                 createTextureCompressionPlugin(),
-                createFlickCameraStabilizerPlugin(),
                 createRecordedCameraLookPlugin(),
+                // Stabilize the final recorded look, not the stock pose before
+                // replay yaw/pitch has been applied.
+                createFlickCameraStabilizerPlugin(),
                 createCameraCollisionPlugin(),
                 createLightweightBoostPadsPlugin(),
+                createReplayAudioPlugin(parsed.replay, tactical.contacts),
                 createAdaptivePlayerOverlayPlugin(),
                 createAutomaticLodPlugin(),
                 createCulledBoostTrailsPlugin(),
+                createRocketLeagueFieldPlugin(),
                 createStadiumLodPlugin(),
                 createStadiumAppearancePlugin(),
                 createBakedLightingPlugin(),
@@ -345,6 +368,7 @@ export function useReplaySession(
                 createContactShadowsPlugin(),
                 createNearbyShadowsPlugin(),
                 createAnalysisOverlayPlugin(analysis),
+                createPostProcessingPlugin(),
                 engine.createScoredTextPlugin(),
               ],
               },

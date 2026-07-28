@@ -32,7 +32,7 @@ describe("yellow boost visuals", () => {
     ) as InstancedMesh;
     const color = new Color();
     shell.getColorAt(0, color);
-    expect(color.getHex()).toBe(0xffc400);
+    expect(color.getHex()).toBe(0xffd83d);
     plugin.teardown?.(pluginContext);
 
     const depletedScene = new Scene();
@@ -47,8 +47,34 @@ describe("yellow boost visuals", () => {
       "boost-pad-small-shell",
     ) as InstancedMesh;
     depletedShell.getColorAt(0, color);
-    expect(color.getHex()).toBe(0x8f7008);
+    expect(color.getHex()).toBe(0xa88b28);
     depletedPlugin.teardown?.(depletedContext);
+  });
+
+  it("uses distinct yellow tones and sizes for small and full pads", () => {
+    const scene = new Scene();
+    const plugin = createLightweightBoostPadsPlugin();
+    const pluginContext = context(
+      scene,
+      new Map([
+        [0, { isBig: false, isAvailable: true, position: { x: 0, y: 0 } }],
+        [1, { isBig: true, isAvailable: true, position: { x: 100, y: 0 } }],
+      ]),
+    );
+    plugin.setup?.(pluginContext);
+    const small = scene.getObjectByName("boost-pad-small-shell") as InstancedMesh;
+    const big = scene.getObjectByName("boost-pad-big-shell") as InstancedMesh;
+    const color = new Color();
+    small.getColorAt(0, color);
+    expect(color.getHex()).toBe(0xffd83d);
+    big.getColorAt(0, color);
+    expect(color.getHex()).toBe(0xffb000);
+    small.geometry.computeBoundingSphere();
+    big.geometry.computeBoundingSphere();
+    expect(big.geometry.boundingSphere!.radius).toBeGreaterThan(
+      small.geometry.boundingSphere!.radius,
+    );
+    plugin.teardown?.(pluginContext);
   });
 
   it("uses a bright yellow additive material for car boost trails", () => {

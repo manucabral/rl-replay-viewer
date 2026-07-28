@@ -6,6 +6,8 @@ import {
   Matrix4,
   MeshBasicMaterial,
   Object3D,
+  Texture,
+  TextureLoader,
   Vector3,
 } from "three";
 import type {
@@ -27,12 +29,19 @@ const MAX_DISTANCE: Record<LodLevel, number> = {
   extreme: 2600,
 };
 const hiddenMatrix = new Matrix4().makeScale(0.0001, 0.0001, 0.0001);
+const ROCKET_LEAGUE_BOOST_TEXTURE =
+  "/boost/rocket-league-particle-sheet.png";
 
-/** Two instanced flame layers replace the engine's 200-particle trail per car. */
+/**
+ * Two instanced flame layers replace the engine's 200-particle trail per car.
+ * They use Rocket League's own static particle sheet without reproducing its
+ * proprietary Cascade particle animation.
+ */
 export function createCulledBoostTrailsPlugin(): CulledBoostTrailsPlugin {
   let level: LodLevel = "high";
   let outer: InstancedMesh | null = null;
   let core: InstancedMesh | null = null;
+  let boostTexture: Texture | null = null;
   let enabled = true;
   const instances = new Map<string, number>();
   let visibleInstances = new Set<number>();
@@ -54,10 +63,13 @@ export function createCulledBoostTrailsPlugin(): CulledBoostTrailsPlugin {
     const coreGeometry = new ConeGeometry(8, 62, 6, 1, true).rotateZ(
       Math.PI / 2,
     );
+    boostTexture = new TextureLoader().load(ROCKET_LEAGUE_BOOST_TEXTURE);
+    boostTexture.name = "rocket-league-standard-boost-static";
     outer = new InstancedMesh(
       outerGeometry,
       new MeshBasicMaterial({
         color: 0xffc400,
+        map: boostTexture,
         transparent: true,
         opacity: 0.82,
         depthWrite: false,
@@ -70,6 +82,7 @@ export function createCulledBoostTrailsPlugin(): CulledBoostTrailsPlugin {
       coreGeometry,
       new MeshBasicMaterial({
         color: 0xffffc2,
+        map: boostTexture,
         transparent: true,
         opacity: 0.96,
         depthWrite: false,
@@ -171,6 +184,8 @@ export function createCulledBoostTrailsPlugin(): CulledBoostTrailsPlugin {
       }
       outer = null;
       core = null;
+      boostTexture?.dispose();
+      boostTexture = null;
       instances.clear();
       visibleInstances.clear();
     },

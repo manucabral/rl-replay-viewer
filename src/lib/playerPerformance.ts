@@ -11,6 +11,7 @@ import type {
 import type { MaterialLodPlugin } from "./materialLod";
 import type { CulledBoostTrailsPlugin } from "./culledBoostTrails";
 import type { ContactShadowsPlugin } from "./contactShadows";
+import type { PostProcessingPlugin } from "./postProcessing";
 import {
   classifyRenderBottleneck,
   createFrameProfiler,
@@ -38,11 +39,13 @@ const HIGH_FPS_CLIMB_SAMPLES = 3;
 const HIGH_FPS_DROP_FPS = 52;
 const HIGH_FPS_DROP_FRAME_COST_MS = 15;
 const HIGH_FPS_DROP_SAMPLES = 2;
-const EXTREME_PLAYING_PIXELS = 40_000;
-const EXTREME_PAUSED_PIXELS = 180_000;
-const FLUID_PLAYING_PIXELS = 120_000;
-const FLUID_PAUSED_PIXELS = 500_000;
-const AUTO_PLAYING_PIXELS = 200_000;
+const EXTREME_PLAYING_PIXELS = 640 * 360;
+const EXTREME_PAUSED_PIXELS = 960 * 540;
+const FLUID_PLAYING_PIXELS = 1280 * 720;
+const FLUID_PAUSED_PIXELS = 1600 * 900;
+const AUTO_PLAYING_PIXELS = 1440 * 810;
+const FULL_HD_LONG_EDGE = 1920;
+const FULL_HD_SHORT_EDGE = 1080;
 const TRANSITION_RENDER_MS = 420;
 const FRAME_DEADLINE_TOLERANCE_MS = 1;
 const CALIBRATION_SAMPLE_COUNT = 4;
@@ -104,6 +107,18 @@ function scaleForPixels(
   return Math.max(minimum, Math.min(1, Math.sqrt(targetPixels / pixels)));
 }
 
+export function fullHdRenderScale(width: number, height: number): number {
+  const safeWidth = Math.max(1, width);
+  const safeHeight = Math.max(1, height);
+  const landscape = safeWidth >= safeHeight;
+  const targetWidth = landscape ? FULL_HD_LONG_EDGE : FULL_HD_SHORT_EDGE;
+  const targetHeight = landscape ? FULL_HD_SHORT_EDGE : FULL_HD_LONG_EDGE;
+  return Math.max(
+    1,
+    targetWidth / safeWidth,
+    targetHeight / safeHeight,
+  );
+}
 
 export function classifyGpuRenderer(
   renderer: string,
@@ -149,7 +164,6 @@ export function installPlayerPerformanceController(
   let renderedFrames = 0;
   let fluidPlayingScale = scaleForPixels(viewport, FLUID_PLAYING_PIXELS);
   let autoPlayingScale = scaleForPixels(viewport, AUTO_PLAYING_PIXELS, 0.35);
-  let maxPlayingScale = 1;
   let appliedScale = -1;
   let lastPausedSignature = "";
   let measuredFps: number | null = null;
@@ -240,6 +254,11 @@ export function installPlayerPerformanceController(
     .find((plugin) => plugin.id === "culled-boost-trails") as
     | CulledBoostTrailsPlugin
     | undefined;
+  const postProcessingPlugin = player
+    .getPlugins()
+    .find((plugin) => plugin.id === "post-processing") as
+    | PostProcessingPlugin
+    | undefined;
 
   const applyBoostCulling = (nextLevel: BoostCullingLevel) => {
     boostCullingLevel = nextLevel;
@@ -251,7 +270,11 @@ export function installPlayerPerformanceController(
   const applyStadiumLod = (nextLevel: StadiumLodLevel) => {
     requestedStadiumLod = nextLevel;
     const effectiveLevel =
-      settings.stadium === "auto" ? nextLevel : settings.stadium;
+      quality === "max"
+        ? "full"
+        : settings.stadium === "auto"
+          ? nextLevel
+          : settings.stadium;
     if (stadiumLod === effectiveLevel) return;
     stadiumLod = effectiveLevel;
     stadiumPlugin?.setLevel(effectiveLevel);
@@ -261,12 +284,23 @@ export function installPlayerPerformanceController(
   stadiumPlugin?.setLevel(stadiumLod);
   viewport.dataset.renderStadium = stadiumLod;
 
+  const applyPostProcessing = () => {
+    // FXAA is a single cheap full-screen pass — safe everywhere except
+    // Extreme, where every millisecond of frame budget already goes toward
+    // holding 30 FPS on the weakest devices.
+    postProcessingPlugin?.setFxaaEnabled(quality !== "extreme");
+  };
+  applyPostProcessing();
+
   const applyShadows = (enabled: boolean, automatic = false) => {
     requestedShadows = enabled;
     requestedShadowsAutomatic = automatic;
     // Automatic profiles use the one-draw-call contact layer. The directional
     // shadow map remains available only when explicitly forced in Advanced.
-    shadowsEnabled = settings.shadows === "on" && enabled;
+    shadowsEnabled =
+      quality === "max"
+        ? enabled
+        : settings.shadows === "on" && enabled;
     player.renderer.shadowMap.enabled = shadowsEnabled;
     shadowsPlugin?.setEnabled(shadowsEnabled);
     contactShadowsPlugin?.setEnabled(settings.shadows !== "off");
@@ -288,7 +322,11 @@ export function installPlayerPerformanceController(
       viewport.dataset.renderLod = nextLevel;
     }
     const materialLevel =
-      settings.materials === "auto" ? nextLevel : settings.materials;
+      quality === "max"
+        ? "high"
+        : settings.materials === "auto"
+          ? nextLevel
+          : settings.materials;
     materialPlugin?.setLevel(materialLevel);
     viewport.dataset.renderMaterialLod = materialLevel;
     if (!changed) return;
@@ -396,8 +434,9 @@ export function installPlayerPerformanceController(
   const desiredScale = () => {
     let desired: number;
     if (quality === "max") {
-      // DPR is deliberately capped at 1.0; adaptive scaling may reduce it.
-      desired = playing ? maxPlayingScale : 1;
+      // Max is the fidelity contract: never render below Full HD, regardless
+      // of playback state, viewport size, device DPR or adaptive pressure.
+      return fullHdRenderScale(viewport.clientWidth, viewport.clientHeight);
     } else if (quality === "extreme") {
       desired = playing
         ? scaleForPixels(viewport, EXTREME_PLAYING_PIXELS, 0.22)
@@ -470,7 +509,7 @@ export function installPlayerPerformanceController(
     applyBoostCulling(
       quality === "extreme" ? "aggressive" : "adaptive",
     );
-    if (quality === "max") maxPlayingScale = 1;
+    applyPostProcessing();
     if (quality === "fluid") {
       fluidPlayingScale = scaleForPixels(viewport, FLUID_PLAYING_PIXELS);
     }
@@ -539,20 +578,7 @@ export function installPlayerPerformanceController(
     // Same 30-FPS-tuned thresholds as updateAutomaticLod; scale them so
     // "max"/"auto" still react correctly once climbed to a 60 FPS target.
     const fpsScale = activeTargetFps / 30;
-    if (quality === "max") {
-      const previousScale = maxPlayingScale;
-      if (fps < 20 * fpsScale) {
-        maxPlayingScale = Math.max(0.65, previousScale * 0.86);
-      } else if (fps < 26 * fpsScale) {
-        maxPlayingScale = Math.max(0.65, previousScale * 0.95);
-      } else if (fps > 28 * fpsScale) {
-        maxPlayingScale = Math.min(1, previousScale * 1.04);
-      }
-      if (Math.abs(previousScale - maxPlayingScale) >= 0.01) {
-        applyResolution();
-      }
-      return;
-    }
+    if (quality === "max") return;
     if (quality !== "fluid" && quality !== "auto") return;
     const isAuto = quality === "auto";
     const previousScale = isAuto ? autoPlayingScale : fluidPlayingScale;
@@ -581,8 +607,13 @@ export function installPlayerPerformanceController(
     // "fluid" never climbs past 30, so it keeps its fixed thresholds.
     const fpsScale = activeTargetFps / 30;
     if (quality === "max") {
+      // Max is a fidelity preset, not an adaptive one: keep every field mesh
+      // and the original PBR materials. Only the expensive shadow map may be
+      // suspended when frame time collapses.
+      applyLod("high");
+      applyStadiumLod("full");
+      applyBoostCulling("full");
       if (fps < 20 * fpsScale) {
-        applyBoostCulling("aggressive");
         lowShadowSamples += 1;
         healthyShadowSamples = 0;
         if (lowShadowSamples >= 2 && shadowsEnabled) applyShadows(false, true);
@@ -595,31 +626,6 @@ export function installPlayerPerformanceController(
         healthyShadowSamples = 0;
       }
 
-      if (fps < 18 * fpsScale) {
-        applyLod("low");
-        poorStadiumSamples += 1;
-        healthyStadiumSamples = 0;
-        applyStadiumLod(poorStadiumSamples >= 2 ? "minimal" : "reduced");
-      } else if (fps < 24 * fpsScale) {
-        applyLod("medium");
-        poorStadiumSamples += 1;
-        healthyStadiumSamples = 0;
-        applyStadiumLod("reduced");
-      } else if (fps > 27 * fpsScale) {
-        poorStadiumSamples = 0;
-        healthyStadiumSamples += 1;
-        if (healthyStadiumSamples >= 4 && stadiumLod === "minimal") {
-          applyStadiumLod("reduced");
-        }
-        if (healthyStadiumSamples >= 8) applyStadiumLod("full");
-        if (healthyStadiumSamples >= 8) {
-          applyLod("high");
-          applyBoostCulling("adaptive");
-        }
-      } else {
-        poorStadiumSamples = 0;
-        healthyStadiumSamples = 0;
-      }
       return;
     }
     if (quality === "auto") {
@@ -938,6 +944,7 @@ export function installPlayerPerformanceController(
       applyLod(lodLevel);
       applyStadiumLod(requestedStadiumLod);
       applyShadows(requestedShadows, requestedShadowsAutomatic);
+      applyPostProcessing();
       applyResolution();
       invalidate();
       publishTelemetry();

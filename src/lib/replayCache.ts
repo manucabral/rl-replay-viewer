@@ -1,9 +1,9 @@
 import type { SerializedReplayLoadResult } from "./parseReplay";
 
 const DATABASE_NAME = "replay-cast-cache";
-const DATABASE_VERSION = 1;
+const DATABASE_VERSION = 2;
 const STORE_NAME = "parsed-replays";
-const CACHE_FORMAT_VERSION = 13;
+const CACHE_FORMAT_VERSION = 15;
 const MAX_CACHE_ENTRIES = 3;
 
 interface CachedReplayRecord extends SerializedReplayLoadResult {

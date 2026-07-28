@@ -1,9 +1,14 @@
-import type { ReplayModel, ReplayPlayerTrack } from "@rlrml/player";
+import type {
+  RawReplayFramesData,
+  ReplayModel,
+  ReplayPlayerTrack,
+} from "@rlrml/player";
 
 export interface PlayerReplayStats {
   id: string;
   name: string;
   isTeamZero: boolean;
+  score: number;
   goals: number;
   assists: number;
   shots: number;
@@ -14,6 +19,9 @@ export interface PlayerReplayStats {
   bigBoostPickups: number;
   boostUsed: number;
   maxSpeedKph: number;
+  shootingPercent: number;
+  averageShotSpeedKph: number;
+  maxShotSpeedKph: number;
 }
 
 type ReplayWithAnalysis = ReplayModel & {
@@ -39,11 +47,23 @@ function playerForEvent(
     : undefined;
 }
 
-export function deriveReplayStats(replay: ReplayModel): PlayerReplayStats[] {
+export function deriveReplayStats(
+  replay: ReplayModel,
+  rawMeta?: RawReplayFramesData["meta"],
+): PlayerReplayStats[] {
   const precomputed = (replay as ReplayWithAnalysis).analysisStats;
   if (precomputed) return precomputed;
 
   const stats = new Map<string, PlayerReplayStats>();
+  const nativeScores = new Map(
+    [...(rawMeta?.team_zero ?? []), ...(rawMeta?.team_one ?? [])].map(
+      (player) => [
+        normalizedName(player.name),
+        Number(player.stats?.Score ?? 0),
+      ],
+    ),
+  );
+  const shotSpeeds = new Map<string, number[]>();
   for (const player of replay.players) {
     let boostUsed = 0;
     let maxSpeed = 0;
@@ -70,6 +90,7 @@ export function deriveReplayStats(replay: ReplayModel): PlayerReplayStats[] {
       id: player.id,
       name: player.name,
       isTeamZero: player.isTeamZero,
+      score: nativeScores.get(normalizedName(player.name)) ?? 0,
       goals: 0,
       assists: 0,
       shots: 0,
@@ -80,6 +101,9 @@ export function deriveReplayStats(replay: ReplayModel): PlayerReplayStats[] {
       bigBoostPickups: 0,
       boostUsed: Math.round(boostUsed),
       maxSpeedKph: Math.round(maxSpeed),
+      shootingPercent: 0,
+      averageShotSpeedKph: 0,
+      maxShotSpeedKph: 0,
     });
   }
 
@@ -98,7 +122,15 @@ export function deriveReplayStats(replay: ReplayModel): PlayerReplayStats[] {
     );
     if (event.kind === "goal") increment(player, "goals");
     else if (event.kind === "assist") increment(player, "assists");
-    else if (event.kind === "shot") increment(player, "shots");
+    else if (event.kind === "shot") {
+      increment(player, "shots");
+      const speed = event.shot?.ball_speed;
+      if (player && typeof speed === "number" && Number.isFinite(speed)) {
+        const values = shotSpeeds.get(player.id) ?? [];
+        values.push(speed * 0.036);
+        shotSpeeds.set(player.id, values);
+      }
+    }
     else if (event.kind === "save") increment(player, "saves");
     else if (event.kind === "demo") {
       increment(player, "demos");
@@ -128,5 +160,16 @@ export function deriveReplayStats(replay: ReplayModel): PlayerReplayStats[] {
     }
   }
 
-  return replay.players.map((player) => stats.get(player.id)!);
+  return replay.players.map((player) => {
+    const value = stats.get(player.id)!;
+    const speeds = shotSpeeds.get(player.id) ?? [];
+    value.shootingPercent = value.shots
+      ? (value.goals / value.shots) * 100
+      : 0;
+    value.averageShotSpeedKph = speeds.length
+      ? speeds.reduce((total, speed) => total + speed, 0) / speeds.length
+      : 0;
+    value.maxShotSpeedKph = speeds.length ? Math.max(...speeds) : 0;
+    return value;
+  });
 }

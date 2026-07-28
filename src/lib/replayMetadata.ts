@@ -100,6 +100,7 @@ export function getReplayMetadata(
   const replayName = headers.get("ReplayName");
   const mapName = headers.get("MapName");
   const replayDate = headers.get("Date");
+  const ownerPlayerName = headers.get("PlayerName");
   const teamSize = Number(headers.get("TeamSize"));
   const gameType = meta.game_type.game_type;
   const season = meta.season;
@@ -118,5 +119,9 @@ export function getReplayMetadata(
       item.lastModified,
     ),
     season: season ? `S${season.number}` : null,
+    ownerPlayerName:
+      typeof ownerPlayerName === "string" && ownerPlayerName.trim()
+        ? ownerPlayerName.trim()
+        : null,
   };
 }

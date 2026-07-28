@@ -1,3 +1,4 @@
+import type { ReplayBoostPad } from "@rlrml/player";
 import type { ReplayAnalysisDataset } from "./binaryMotion";
 import type { PlayerReplayStats } from "./replayStats";
 import type {
@@ -9,6 +10,14 @@ import {
   EMPTY_ROTATION_ANALYSIS,
   type RotationAnalysis,
 } from "./rotationAnalysis";
+import {
+  computeBoostEfficiency,
+  computeBoostProfiles,
+  computePlayerInsights,
+  type BoostEfficiency,
+  type PlayerInsight,
+} from "./playerInsights";
+import { isReplayTimeLive } from "./livePlay";
 
 export type ReportSignalTone = "positive" | "warning" | "neutral";
 
@@ -23,12 +32,67 @@ export interface PlayerPostMatchReport {
   playerId: string;
   playerName: string;
   team: 0 | 1;
-  rating: number;
+  nativeScore: number;
   averageSpeedKph: number;
   lowBoostPercent: number;
   strengths: ReportSignal[];
   errors: ReportSignal[];
   recommendations: string[];
+  metrics: PlayerReportMetrics;
+}
+
+export interface PlayerReportMetrics {
+  contacts: number;
+  dodgeContacts: number;
+  controlledSeconds: number;
+  challengesWon: number;
+  passes: number;
+  centers: number;
+  averageSpeedKph: number;
+  maxSpeedKph: number;
+  averageShotSpeedKph: number;
+  maxShotSpeedKph: number;
+  aerialSeconds: number;
+  groundSeconds: number;
+  quickRecoveries: number;
+  slowRecoveries: number;
+  averageBallDistanceMeters: number;
+  averageTeammateDistanceMeters: number;
+  behindBallPercent: number;
+  bigPadPickups: number;
+  smallPadPickups: number;
+  wastedBoost: number;
+  averageBoost: number;
+  defensiveThirdPercent: number;
+  neutralThirdPercent: number;
+  offensiveThirdPercent: number;
+}
+
+export interface TeamComparisonCategory {
+  id:
+    | "result"
+    | "production"
+    | "control"
+    | "territory"
+    | "challenges"
+    | "rotation"
+    | "boost";
+  label: string;
+  weight: number;
+  blue: number;
+  orange: number;
+  winner: 0 | 1 | null;
+  explanation: string;
+}
+
+export interface TeamComparison {
+  verdict: "BLUE" | "ORANGE" | "EVEN" | "INSUFFICIENT EVIDENCE";
+  blueScore: number;
+  orangeScore: number;
+  scoreDifference: number;
+  activeSeconds: number;
+  resolvedContacts: number;
+  categories: TeamComparisonCategory[];
 }
 
 export interface PostMatchMoment {
@@ -41,25 +105,47 @@ export interface PostMatchMoment {
 }
 
 export interface PostMatchReport {
-  version: 1;
+  version: 3;
   headline: string;
   summary: string;
-  confidence: number;
+  dataQuality: {
+    nativePercent: number;
+    exactContactPercent: number;
+    contactResolutionPercent: number;
+    highConfidenceContactPercent: number;
+    controlCoveragePercent: number;
+  };
   strengths: ReportSignal[];
   errors: ReportSignal[];
   moments: PostMatchMoment[];
   players: PlayerPostMatchReport[];
+  teamComparison: TeamComparison;
 }
 
 export const EMPTY_POST_MATCH_REPORT: PostMatchReport = {
-  version: 1,
+  version: 3,
   headline: "Informe no disponible",
   summary: "No hay suficientes datos para generar conclusiones.",
-  confidence: 0,
+  dataQuality: {
+    nativePercent: 0,
+    exactContactPercent: 0,
+    contactResolutionPercent: 0,
+    highConfidenceContactPercent: 0,
+    controlCoveragePercent: 0,
+  },
   strengths: [],
   errors: [],
   moments: [],
   players: [],
+  teamComparison: {
+    verdict: "INSUFFICIENT EVIDENCE",
+    blueScore: 0,
+    orangeScore: 0,
+    scoreDifference: 0,
+    activeSeconds: 0,
+    resolvedContacts: 0,
+    categories: [],
+  },
 };
 
 interface MatchEvent {
@@ -117,6 +203,7 @@ function trackMetrics(
   let lowBoost = 0;
   let samples = 0;
   for (let base = 0; base < track.samples.length; base += track.stride) {
+    if (!isReplayTimeLive(dataset, track.samples[base])) continue;
     speed += track.samples[base + 4] * 0.036;
     if (track.samples[base + 5] < 20) lowBoost += 1;
     samples += 1;
@@ -127,23 +214,109 @@ function trackMetrics(
   };
 }
 
+function playerSpatialMetrics(
+  playerId: string,
+  team: 0 | 1,
+  dataset: ReplayAnalysisDataset,
+  tactical: TacticalAnalysis,
+) {
+  const track = dataset.players.find((candidate) => candidate.id === playerId);
+  if (!track) {
+    return {
+      averageBallDistanceMeters: 0,
+      averageTeammateDistanceMeters: 0,
+      behindBallPercent: 0,
+      quickRecoveries: 0,
+      slowRecoveries: 0,
+    };
+  }
+  const teammates = dataset.players.filter(
+    (candidate) => candidate.team === team && candidate.id !== playerId,
+  );
+  const baseAt = (samples: Float32Array, stride: number, time: number) => {
+    let low = 0;
+    let high = Math.max(0, samples.length / stride - 1);
+    while (low < high) {
+      const middle = (low + high + 1) >> 1;
+      if (samples[middle * stride] <= time) low = middle;
+      else high = middle - 1;
+    }
+    return low * stride;
+  };
+  let ballDistance = 0;
+  let teammateDistance = 0;
+  let teammateSamples = 0;
+  let behind = 0;
+  let samples = 0;
+  let airborneSince: number | null = null;
+  let quickRecoveries = 0;
+  let slowRecoveries = 0;
+  const direction =
+    tactical.attackDirection[team === 0 ? "blue" : "orange"] ?? 1;
+  for (let base = 0; base < track.samples.length; base += track.stride) {
+    const time = track.samples[base];
+    if (!isReplayTimeLive(dataset, time)) continue;
+    const ballBase = baseAt(dataset.ball, dataset.ballStride, time);
+    const x = track.samples[base + 1];
+    const y = track.samples[base + 2];
+    const z = track.samples[base + 3];
+    ballDistance += Math.hypot(
+      x - dataset.ball[ballBase + 1],
+      y - dataset.ball[ballBase + 2],
+      z - dataset.ball[ballBase + 3],
+    );
+    if ((z - dataset.ball[ballBase + 3]) * direction <= 0) behind += 1;
+    if (teammates.length) {
+      let nearest = Number.POSITIVE_INFINITY;
+      for (const teammate of teammates) {
+        const teammateBase = baseAt(teammate.samples, teammate.stride, time);
+        nearest = Math.min(
+          nearest,
+          Math.hypot(
+            x - teammate.samples[teammateBase + 1],
+            y - teammate.samples[teammateBase + 2],
+            z - teammate.samples[teammateBase + 3],
+          ),
+        );
+      }
+      if (Number.isFinite(nearest)) {
+        teammateDistance += nearest;
+        teammateSamples += 1;
+      }
+    }
+    if (y > 105 && airborneSince === null) airborneSince = time;
+    if (y < 55 && airborneSince !== null) {
+      const duration = time - airborneSince;
+      if (duration <= 1.25) quickRecoveries += 1;
+      else if (duration >= 2.25) slowRecoveries += 1;
+      airborneSince = null;
+    }
+    samples += 1;
+  }
+  return {
+    averageBallDistanceMeters: samples ? ballDistance / samples / 100 : 0,
+    averageTeammateDistanceMeters: teammateSamples
+      ? teammateDistance / teammateSamples / 100
+      : 0,
+    behindBallPercent: samples ? (behind / samples) * 100 : 0,
+    quickRecoveries,
+    slowRecoveries,
+  };
+}
+
 function playerReport(
   stats: PlayerReplayStats,
   tactical: TacticalAnalysis,
   dataset: ReplayAnalysisDataset,
-  rotations: RotationAnalysis,
+  insight: PlayerInsight | undefined,
+  boostEfficiency: BoostEfficiency | undefined,
+  averageBoost: number,
 ): PlayerPostMatchReport {
   const team: 0 | 1 = stats.isTeamZero ? 0 : 1;
   const recoveries = countEvents(tactical.events, stats.id, "turnover");
   const passes = countEvents(tactical.events, stats.id, "pass");
   const challenges = countEvents(tactical.events, stats.id, "challenge");
   const centers = countEvents(tactical.events, stats.id, "center");
-  const doubleCommits = countEvents(
-    tactical.events,
-    stats.id,
-    "double_commit",
-    true,
-  );
   const losses = tactical.events.filter(
     (event) =>
       event.kind === "turnover" && event.secondaryPlayerId === stats.id,
@@ -191,14 +364,6 @@ function playerReport(
       tone: "positive",
     });
   }
-  if (doubleCommits > 0) {
-    errors.push({
-      label: "Double commit",
-      detail: `${doubleCommits} overlap(s) with a teammate`,
-      tone: "warning",
-      time: firstEvent(tactical.events, stats.id, "double_commit")?.time,
-    });
-  }
   if (losses > 0) {
     errors.push({
       label: "Possession lost",
@@ -214,25 +379,37 @@ function playerReport(
       tone: "warning",
     });
   }
-  const rotationFindings = rotations.findings.filter((finding) =>
-    finding.playerIds.includes(stats.id),
-  );
-  if (rotationFindings.length) {
-    const first = rotationFindings[0];
+  // Real matches skew defensive — players typically spend more time
+  // shadowing/rotating in their own half than actually in the attacking
+  // third, so the "high" and "low" bands here sit well under 33% (an even
+  // three-way split), calibrated against observed replays rather than a
+  // naive expectation.
+  if (insight && insight.offensiveThirdPercent > 30) {
+    strengths.push({
+      label: "Attacking presence",
+      detail: `${insight.offensiveThirdPercent.toFixed(0)}% of the match in the offensive third`,
+      tone: "positive",
+    });
+  } else if (insight && insight.offensiveThirdPercent < 12 && stats.goals + stats.assists === 0) {
     errors.push({
-      label: first.label,
-      detail: `${rotationFindings.length} rotation risk(s) detected`,
+      label: "Low offensive involvement",
+      detail: `Only ${insight.offensiveThirdPercent.toFixed(0)}% of the match in the offensive third`,
       tone: "warning",
-      time: first.time,
+    });
+  }
+  if (
+    boostEfficiency &&
+    boostEfficiency.nominalUnits > 0 &&
+    boostEfficiency.efficiencyPercent < 75
+  ) {
+    errors.push({
+      label: "Boost pickup efficiency",
+      detail: `${boostEfficiency.wastedUnits.toFixed(0)} potential boost units lost to the cap`,
+      tone: "warning",
     });
   }
 
   const recommendations: string[] = [];
-  if (doubleCommits) {
-    recommendations.push(
-      "Stagger the rotation and confirm your teammate's exit before challenging.",
-    );
-  }
   if (losses) {
     recommendations.push(
       "Prioritize a safe touch or lateral exit when under immediate pressure.",
@@ -243,19 +420,18 @@ function playerReport(
       "Work small pads into your route to sustain pressure without abandoning the play.",
     );
   }
+  if (
+    boostEfficiency &&
+    boostEfficiency.nominalUnits > 0 &&
+    boostEfficiency.efficiencyPercent < 75
+  ) {
+    recommendations.push(
+      "Skip pads you're already close to full on — leave them for a teammate running low.",
+    );
+  }
   if (!passes && !centers && stats.shots > 0) {
     recommendations.push(
       "Look for a second passing option before a low-probability shot.",
-    );
-  }
-  if (rotationFindings.some((finding) => finding.kind === "no_last_man")) {
-    recommendations.push(
-      "Keep a player behind the ball until offensive control is confirmed.",
-    );
-  }
-  if (rotationFindings.some((finding) => finding.kind === "crowding")) {
-    recommendations.push(
-      "Open up the support lane and avoid joining the first player on the same ball.",
     );
   }
   if (!recommendations.length) {
@@ -263,25 +439,181 @@ function playerReport(
       "Review the highlighted plays and repeat the most stable positioning pattern.",
     );
   }
+  const spatial = playerSpatialMetrics(stats.id, team, dataset, tactical);
+  const contacts = tactical.contacts.filter(
+    (contact) => contact.playerId === stats.id,
+  );
+  const controlledSeconds = tactical.possessionSegments
+    .filter((segment) => segment.playerId === stats.id)
+    .reduce((total, segment) => total + Math.max(0, segment.end - segment.start), 0);
+  const liveSeconds =
+    dataset.liveDuration ?? tactical.possession.liveSeconds ?? dataset.duration;
 
-  const positiveScore =
-    stats.goals * 7 +
-    stats.assists * 5 +
-    stats.saves * 4 +
-    recoveries * 2 +
-    centers * 2 +
-    Math.min(4, challenges);
-  const penalty = doubleCommits * 5 + losses * 3;
   return {
     playerId: stats.id,
     playerName: stats.name,
     team,
-    rating: Math.max(35, Math.min(99, Math.round(62 + positiveScore - penalty))),
+    nativeScore: stats.score,
     averageSpeedKph: Math.round(metrics.averageSpeedKph),
     lowBoostPercent: Math.round(metrics.lowBoostPercent),
     strengths: strengths.slice(0, 3),
     errors: errors.slice(0, 3),
     recommendations: recommendations.slice(0, 3),
+    metrics: {
+      contacts: contacts.length,
+      dodgeContacts: contacts.filter((contact) => contact.dodgeContact).length,
+      controlledSeconds,
+      challengesWon: challenges,
+      passes,
+      centers,
+      averageSpeedKph: insight?.averageSpeedKph ?? metrics.averageSpeedKph,
+      maxSpeedKph: stats.maxSpeedKph,
+      averageShotSpeedKph: stats.averageShotSpeedKph,
+      maxShotSpeedKph: stats.maxShotSpeedKph,
+      aerialSeconds: liveSeconds * (1 - (insight?.groundPercent ?? 100) / 100),
+      groundSeconds: liveSeconds * ((insight?.groundPercent ?? 100) / 100),
+      quickRecoveries: spatial.quickRecoveries,
+      slowRecoveries: spatial.slowRecoveries,
+      averageBallDistanceMeters: spatial.averageBallDistanceMeters,
+      averageTeammateDistanceMeters: spatial.averageTeammateDistanceMeters,
+      behindBallPercent: spatial.behindBallPercent,
+      bigPadPickups: boostEfficiency?.bigPadPickups ?? stats.bigBoostPickups,
+      smallPadPickups:
+        boostEfficiency?.smallPadPickups ??
+        Math.max(0, stats.boostPickups - stats.bigBoostPickups),
+      wastedBoost: boostEfficiency?.wastedUnits ?? 0,
+      averageBoost,
+      defensiveThirdPercent: insight?.defensiveThirdPercent ?? 0,
+      neutralThirdPercent: insight?.neutralThirdPercent ?? 0,
+      offensiveThirdPercent: insight?.offensiveThirdPercent ?? 0,
+    },
+  };
+}
+
+function comparisonCategory(
+  id: TeamComparisonCategory["id"],
+  label: string,
+  weight: number,
+  blue: number,
+  orange: number,
+  explanation: string,
+): TeamComparisonCategory {
+  const difference = blue - orange;
+  return {
+    id,
+    label,
+    weight,
+    blue: Math.max(0, Math.min(100, blue)),
+    orange: Math.max(0, Math.min(100, orange)),
+    winner: Math.abs(difference) < 2 ? null : difference > 0 ? 0 : 1,
+    explanation,
+  };
+}
+
+function shareScores(blue: number, orange: number): [number, number] {
+  const total = blue + orange;
+  return total <= 0 ? [50, 50] : [(blue / total) * 100, (orange / total) * 100];
+}
+
+export function buildTeamComparison(
+  tactical: TacticalAnalysis,
+  stats: PlayerReplayStats[],
+  score: [number, number],
+  insights: Record<string, PlayerInsight>,
+  boostEfficiency: Record<string, BoostEfficiency>,
+): TeamComparison {
+  const teamStats = ([0, 1] as const).map((team) =>
+    stats.filter((player) => (player.isTeamZero ? 0 : 1) === team),
+  );
+  const productionRaw = teamStats.map((players) =>
+    players.reduce(
+      (total, player) =>
+        total +
+        player.goals * 5 +
+        player.assists * 2 +
+        player.shots +
+        player.saves * 0.5,
+      0,
+    ),
+  ) as [number, number];
+  const production = shareScores(...productionRaw);
+  const challengeRaw = ([0, 1] as const).map(
+    (team) =>
+      tactical.events.filter(
+        (event) =>
+          event.kind === "challenge" &&
+          event.team === team &&
+          event.evidence !== "review_candidate",
+      ).length,
+  ) as [number, number];
+  const challenges = shareScores(...challengeRaw);
+  const territoryRaw = teamStats.map((players) => {
+    if (!players.length) return 0;
+    return (
+      players.reduce(
+        (total, player) =>
+          total + (insights[player.id]?.offensiveThirdPercent ?? 0),
+        0,
+      ) / players.length
+    );
+  }) as [number, number];
+  const territory = shareScores(...territoryRaw);
+  const recoveryRaw = ([0, 1] as const).map(
+    (team) =>
+      tactical.events.filter(
+        (event) =>
+          event.kind === "turnover" &&
+          event.team === team &&
+          event.evidence !== "review_candidate",
+      ).length,
+  ) as [number, number];
+  const recovery = shareScores(...recoveryRaw);
+  const boostRaw = teamStats.map((players) => {
+    if (!players.length) return 0;
+    return (
+      players.reduce(
+        (total, player) =>
+          total + (boostEfficiency[player.id]?.efficiencyPercent ?? 100),
+        0,
+      ) / players.length
+    );
+  }) as [number, number];
+  const boost = shareScores(...boostRaw);
+  const resultScores: [number, number] =
+    score[0] === score[1] ? [50, 50] : score[0] > score[1] ? [100, 0] : [0, 100];
+  const categories = [
+    comparisonCategory("result", "Result", 30, ...resultScores, `${score[0]}–${score[1]} final score`),
+    comparisonCategory("production", "Offensive production", 20, ...production, `${productionRaw[0].toFixed(1)} vs ${productionRaw[1].toFixed(1)} weighted output`),
+    comparisonCategory("control", "Control", 15, tactical.possession.bluePercent, tactical.possession.orangePercent, `${tactical.possession.blueSeconds.toFixed(1)}s vs ${tactical.possession.orangeSeconds.toFixed(1)}s controlled`),
+    comparisonCategory("territory", "Territory & pressure", 10, ...territory, `${territoryRaw[0].toFixed(0)}% vs ${territoryRaw[1].toFixed(0)}% average attacking-third occupation`),
+    comparisonCategory("challenges", "Challenges", 10, ...challenges, `${challengeRaw[0]} vs ${challengeRaw[1]} supported challenge wins`),
+    comparisonCategory("rotation", "Rotation & recoveries", 10, ...recovery, `${recoveryRaw[0]} vs ${recoveryRaw[1]} recoveries of possession`),
+    comparisonCategory("boost", "Boost economy", 5, ...boost, `${boostRaw[0].toFixed(0)}% vs ${boostRaw[1].toFixed(0)}% pickup efficiency`),
+  ];
+  const weighted = (team: 0 | 1) =>
+    categories.reduce(
+      (total, category) =>
+        total + (team === 0 ? category.blue : category.orange) * category.weight / 100,
+      0,
+    );
+  const blueScore = weighted(0);
+  const orangeScore = weighted(1);
+  const scoreDifference = Math.abs(blueScore - orangeScore);
+  const activeSeconds = tactical.possession.liveSeconds;
+  const resolvedContacts = tactical.contacts.filter((contact) => contact.playerId).length;
+  const sufficient = activeSeconds >= 60 && resolvedContacts >= 4;
+  return {
+    verdict: !sufficient
+      ? "INSUFFICIENT EVIDENCE"
+      : scoreDifference < 6
+        ? "EVEN"
+        : blueScore > orangeScore ? "BLUE" : "ORANGE",
+    blueScore,
+    orangeScore,
+    scoreDifference,
+    activeSeconds,
+    resolvedContacts,
+    categories,
   };
 }
 
@@ -290,7 +622,8 @@ export function buildPostMatchReport(
   dataset: ReplayAnalysisDataset,
   stats: PlayerReplayStats[],
   matchEvents: MatchEvent[],
-  rotations: RotationAnalysis = EMPTY_ROTATION_ANALYSIS,
+  _rotations: RotationAnalysis = EMPTY_ROTATION_ANALYSIS,
+  boostPads: ReplayBoostPad[] = [],
 ): PostMatchReport {
   const goals = matchEvents.filter((event) => event.kind === "goal");
   const score = goals.reduce(
@@ -300,14 +633,33 @@ export function buildPostMatchReport(
     },
     [0, 0],
   );
+  const insights = computePlayerInsights(dataset, tactical);
+  const boostEfficiency = computeBoostEfficiency(boostPads, dataset);
+  const boostProfiles = computeBoostProfiles(dataset);
   const players = stats.map((player) =>
-    playerReport(player, tactical, dataset, rotations),
+    playerReport(
+      player,
+      tactical,
+      dataset,
+      insights[player.id],
+      boostEfficiency[player.id],
+      boostProfiles[player.id]?.averageBoost ?? 0,
+    ),
   );
-  const bluePossession = tactical.possession.bluePercent;
+  const teamComparison = buildTeamComparison(
+    tactical,
+    stats,
+    score as [number, number],
+    insights,
+    boostEfficiency,
+  );
+  const blueControl = tactical.possession.bluePercent;
+  const orangeControl = tactical.possession.orangePercent;
   const possessionLeader =
-    Math.abs(bluePossession - 50) < 4
+    tactical.possession.controlCoveragePercent < 30 ||
+    Math.abs(blueControl - orangeControl) < 4
       ? null
-      : bluePossession > 50
+      : blueControl > orangeControl
         ? 0
         : 1;
   const strengths: ReportSignal[] = [];
@@ -315,30 +667,13 @@ export function buildPostMatchReport(
   if (possessionLeader !== null) {
     strengths.push({
       label: `${possessionLeader === 0 ? "Blue" : "Orange"} control`,
-      detail: `${Math.max(bluePossession, 100 - bluePossession).toFixed(0)}% estimated possession`,
+      detail: `${Math.max(blueControl, orangeControl).toFixed(0)}% of active time under confirmed close control`,
       tone: "positive",
     });
   }
-  const doubleCommits = tactical.events.filter(
-    (event) => event.kind === "double_commit",
+  const centers = tactical.events.filter(
+    (event) => event.kind === "center" && event.evidence !== "review_candidate",
   );
-  if (doubleCommits.length) {
-    errors.push({
-      label: "Collective coordination",
-      detail: `${doubleCommits.length} double commit(s) detected`,
-      tone: "warning",
-      time: doubleCommits[0].time,
-    });
-  }
-  if (rotations.findings.length) {
-    errors.push({
-      label: "Rotational structure",
-      detail: `${rotations.findings.length} situation(s) to review`,
-      tone: "warning",
-      time: rotations.findings[0].time,
-    });
-  }
-  const centers = tactical.events.filter((event) => event.kind === "center");
   if (centers.length) {
     strengths.push({
       label: "Wide-lane generation",
@@ -356,14 +691,16 @@ export function buildPostMatchReport(
     detail: event.playerName ?? "Team goal",
     tone: "positive",
   }));
+  const derivedMoments: PostMatchMoment[] = [];
   for (const event of tactical.events) {
     if (
       event.confidence < 0.72 ||
-      !["turnover", "center", "double_commit"].includes(event.kind)
+      event.evidence === "review_candidate" ||
+      !["turnover", "center"].includes(event.kind)
     ) {
       continue;
     }
-    moments.push({
+    derivedMoments.push({
       id: event.id,
       time: event.time,
       team: event.team,
@@ -372,32 +709,56 @@ export function buildPostMatchReport(
           ? "Change of possession"
           : event.kind === "center"
             ? "Attack"
-            : "Rotation error",
+            : "Review",
       detail: event.label,
-      tone: event.kind === "double_commit" ? "warning" : "neutral",
+      tone: "neutral",
     });
   }
+  moments.push(...derivedMoments.slice(0, 5));
   moments.sort((left, right) => left.time - right.time);
+  const supportedActions = tactical.events.filter(
+    (event) => event.evidence !== "review_candidate",
+  ).length;
+  const totalContacts = tactical.contacts.length;
+  const resolvedContacts = tactical.contacts.filter(
+    (contact) => contact.playerId,
+  ).length;
+  const highConfidenceContacts = tactical.contacts.filter(
+    (contact) => contact.playerId && contact.confidence >= 0.72,
+  ).length;
+  const exactContacts = tactical.contacts.filter(
+    (contact) => contact.source === "native-attributed",
+  ).length;
 
   const winner =
     score[0] === score[1] ? null : score[0] > score[1] ? "blue" : "orange";
   return {
-    version: 1,
+    version: 3,
     headline:
       winner === null
         ? `Even match · ${score[0]}–${score[1]}`
         : `${winner === "blue" ? "Blue" : "Orange"} win · ${score[0]}–${score[1]}`,
     summary:
-      tactical.events.length > 0
-        ? `${tactical.plays.length} complete plays and ${tactical.events.length} tactical actions analyzed locally.`
-        : "This replay has few possession changes with sufficient confidence.",
-    confidence: Math.min(
-      0.95,
-      0.55 + Math.min(0.35, tactical.events.length * 0.012),
-    ),
+      supportedActions > 0
+        ? `${supportedActions} supported tactical actions and ${tactical.plays.length} review sequences analyzed locally.`
+        : "The replay has no tactical actions with sufficient evidence.",
+    dataQuality: {
+      nativePercent: 100,
+      exactContactPercent: totalContacts
+        ? (exactContacts / totalContacts) * 100
+        : 0,
+      contactResolutionPercent: totalContacts
+        ? (resolvedContacts / totalContacts) * 100
+        : 0,
+      highConfidenceContactPercent: totalContacts
+        ? (highConfidenceContacts / totalContacts) * 100
+        : 0,
+      controlCoveragePercent: tactical.possession.controlCoveragePercent,
+    },
     strengths,
     errors,
-    moments: moments.slice(0, 12),
+    moments,
     players,
+    teamComparison,
   };
 }

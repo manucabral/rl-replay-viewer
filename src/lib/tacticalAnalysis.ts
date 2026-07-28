@@ -3,6 +3,7 @@ import type {
   ReplayAnalysisTrack,
 } from "./binaryMotion";
 import type { ReplayContact } from "./contactAnalysis";
+import { isReplayTimeLive } from "./livePlay";
 
 export type TacticalEventKind =
   | "turnover"
@@ -10,6 +11,11 @@ export type TacticalEventKind =
   | "challenge"
   | "center"
   | "double_commit";
+
+export type AnalysisEvidence =
+  | "native"
+  | "derived"
+  | "review_candidate";
 
 export interface TacticalEvent {
   id: string;
@@ -22,6 +28,8 @@ export interface TacticalEvent {
   secondaryPlayerName?: string;
   label: string;
   confidence: number;
+  evidence?: AnalysisEvidence;
+  evidenceDetail?: string;
   position: { x: number; z: number };
 }
 
@@ -53,16 +61,18 @@ export interface TacticalHeatmaps {
   orange: number[];
   ball: number[];
   pressure: number[];
+  players: Record<string, number[]>;
   maxima: {
     blue: number;
     orange: number;
     ball: number;
     pressure: number;
+    players: Record<string, number>;
   };
 }
 
 export interface TacticalAnalysis {
-  version: 3;
+  version: 4;
   events: TacticalEvent[];
   contacts: ReplayContact[];
   plays: TacticalPlay[];
@@ -71,8 +81,11 @@ export interface TacticalAnalysis {
     blueSeconds: number;
     orangeSeconds: number;
     neutralSeconds: number;
+    liveSeconds: number;
     bluePercent: number;
     orangePercent: number;
+    neutralPercent: number;
+    controlCoveragePercent: number;
   };
   attackDirection: { blue: 1 | -1; orange: 1 | -1 };
   heatmaps: TacticalHeatmaps;
@@ -80,13 +93,13 @@ export interface TacticalAnalysis {
 
 const FIELD_HALF_WIDTH = 4096;
 const FIELD_HALF_LENGTH = 5120;
-const GRID_COLUMNS = 18;
-const GRID_ROWS = 24;
+const GRID_COLUMNS = 26;
+const GRID_ROWS = 34;
 const POSSESSION_DISTANCE = 480;
 const POSSESSION_CONFIRM_SECONDS = 0.3;
 
 export const EMPTY_TACTICAL_ANALYSIS: TacticalAnalysis = {
-  version: 3,
+  version: 4,
   events: [],
   contacts: [],
   plays: [],
@@ -95,8 +108,11 @@ export const EMPTY_TACTICAL_ANALYSIS: TacticalAnalysis = {
     blueSeconds: 0,
     orangeSeconds: 0,
     neutralSeconds: 0,
-    bluePercent: 50,
-    orangePercent: 50,
+    liveSeconds: 0,
+    bluePercent: 0,
+    orangePercent: 0,
+    neutralPercent: 100,
+    controlCoveragePercent: 0,
   },
   attackDirection: { blue: 1, orange: -1 },
   heatmaps: {
@@ -106,7 +122,8 @@ export const EMPTY_TACTICAL_ANALYSIS: TacticalAnalysis = {
     orange: new Array<number>(GRID_COLUMNS * GRID_ROWS).fill(0),
     ball: new Array<number>(GRID_COLUMNS * GRID_ROWS).fill(0),
     pressure: new Array<number>(GRID_COLUMNS * GRID_ROWS).fill(0),
-    maxima: { blue: 0, orange: 0, ball: 0, pressure: 0 },
+    players: {},
+    maxima: { blue: 0, orange: 0, ball: 0, pressure: 0, players: {} },
   },
 };
 
@@ -254,6 +271,12 @@ export function analyzeReplayTactics(
   const orange = new Array<number>(cells).fill(0);
   const ball = new Array<number>(cells).fill(0);
   const pressure = new Array<number>(cells).fill(0);
+  const playerGrids = new Map<string, number[]>(
+    dataset.players.map((track) => [
+      track.id,
+      new Array<number>(cells).fill(0),
+    ]),
+  );
   const events: TacticalEvent[] = [];
   const cursors = dataset.players.map<TrackCursor>((track) => ({
     track,
@@ -299,6 +322,8 @@ export function analyzeReplayTactics(
     label: string,
     confidence: number,
     secondary?: TrackCursor,
+    evidence: AnalysisEvidence = "review_candidate",
+    evidenceDetail = "Positional pattern; manual review required.",
   ) => {
     const previousEvent = lastEventByKind.get(kind) ?? Number.NEGATIVE_INFINITY;
     if (time - previousEvent < eventCooldown[kind]) return;
@@ -314,6 +339,8 @@ export function analyzeReplayTactics(
       secondaryPlayerName: secondary?.track.name,
       label,
       confidence,
+      evidence,
+      evidenceDetail,
       position: { x: currentBallX, z: currentBallZ },
     });
   };
@@ -324,6 +351,17 @@ export function analyzeReplayTactics(
     ballBase += dataset.ballStride
   ) {
     const time = dataset.ball[ballBase];
+    if (!isReplayTimeLive(dataset, time)) {
+      if (openPossessionSegment && time > openPossessionSegment.start) {
+        openPossessionSegment.end = time;
+        possessionSegments.push(openPossessionSegment);
+      }
+      openPossessionSegment = null;
+      possessionOwner = null;
+      candidateOwner = null;
+      previousTime = time;
+      continue;
+    }
     const bx = dataset.ball[ballBase + 1];
     const by = dataset.ball[ballBase + 2];
     const bz = dataset.ball[ballBase + 3];
@@ -344,7 +382,10 @@ export function analyzeReplayTactics(
       const px = samples[base + 1];
       const py = samples[base + 2];
       const pz = samples[base + 3];
-      (cursor.track.team === 1 ? orange : blue)[gridCell(px, pz)] += 1;
+      const cell = gridCell(px, pz);
+      (cursor.track.team === 1 ? orange : blue)[cell] += 1;
+      const playerGrid = playerGrids.get(cursor.track.id);
+      if (playerGrid) playerGrid[cell] += 1;
       const distance = Math.hypot(px - bx, py - by, pz - bz);
       if (distance < nearestDistance) {
         nearestDistance = distance;
@@ -455,9 +496,11 @@ export function analyzeReplayTactics(
           "double_commit",
           time,
           closeByTeam[team][0],
-          `Double commit by ${closeByTeam[team][0].track.name} and ${closeByTeam[team][1].track.name}`,
-          0.7,
+          `Double commit: ${closeByTeam[team][0].track.name} and ${closeByTeam[team][1].track.name}`,
+          0.55,
           closeByTeam[team][1],
+          "review_candidate",
+          "Two teammates were close to the ball; intent is not confirmed.",
         );
         lastDoubleCommit = time;
       }
@@ -480,8 +523,11 @@ export function analyzeReplayTactics(
             "center",
             time,
             entry.owner,
-            `Center by ${entry.owner.track.name}`,
-            0.74,
+            `Possible center by ${entry.owner.track.name}`,
+            0.66,
+            undefined,
+            "review_candidate",
+            "The ball moved from a wide lane toward the middle; touch attribution is indirect.",
           );
           wideEntry.delete(team);
         } else if (entry && time - entry.time > 2.5) {
@@ -491,7 +537,23 @@ export function analyzeReplayTactics(
     }
   }
 
-  if (contacts.some((contact) => contact.playerId && contact.confidence >= 0.56)) {
+  if (openPossessionSegment) {
+    openPossessionSegment.end =
+      dataset.liveIntervals?.at(-1)?.end ?? dataset.duration;
+    if (openPossessionSegment.end > openPossessionSegment.start) {
+      possessionSegments.push(openPossessionSegment);
+    }
+    openPossessionSegment = null;
+  }
+
+  const reliableContacts = contacts.filter(
+    (contact) =>
+      contact.playerId &&
+      contact.playerName &&
+      contact.confidence >= 0.72 &&
+      isReplayTimeLive(dataset, contact.time),
+  );
+  if (reliableContacts.length) {
     const detected = events.filter(
       (event) =>
         event.kind !== "turnover" &&
@@ -507,6 +569,7 @@ export function analyzeReplayTactics(
       label: string,
       confidence: number,
       cooldown: number,
+      evidenceDetail: string,
     ) => {
       if (!contact.playerId || !contact.playerName) return;
       const last = lastByKind.get(kind) ?? Number.NEGATIVE_INFINITY;
@@ -523,26 +586,23 @@ export function analyzeReplayTactics(
         secondaryPlayerName: secondary?.playerName ?? undefined,
         label,
         confidence,
+        evidence: "derived",
+        evidenceDetail,
         position: contact.position,
       });
     };
-    for (const contact of contacts) {
-      if (!contact.playerId || !contact.playerName || contact.confidence < 0.56) {
-        continue;
-      }
+    const confirmedControl = (contact: ReplayContact) =>
+      possessionSegments.some(
+        (segment) =>
+          segment.playerId === contact.playerId &&
+          segment.end - segment.start >= 0.8 &&
+          contact.time >= segment.start - 0.25 &&
+          contact.time <= segment.end + 0.5,
+      );
+    for (const contact of reliableContacts) {
       if (previous) {
         const gap = contact.time - previous.time;
         if (contact.team !== previous.team) {
-          addContactEvent(
-            "turnover",
-            contact,
-            previous,
-            `${contact.playerName} wins the contact against ${
-              previous.playerName ?? "the opponent"
-            }`,
-            Math.min(contact.confidence, previous.confidence, 0.96),
-            3.5,
-          );
           if (gap <= 0.55) {
             addContactEvent(
               "challenge",
@@ -551,12 +611,30 @@ export function analyzeReplayTactics(
               `Real challenge: ${contact.playerName}`,
               Math.min(contact.confidence, previous.confidence, 0.98),
               4,
+              `Opposing high-confidence touches were ${gap.toFixed(2)} s apart.`,
+            );
+          }
+          if (gap <= 2 && confirmedControl(previous)) {
+            addContactEvent(
+              "turnover",
+              contact,
+              previous,
+              `${contact.playerName} wins controlled possession from ${
+                previous.playerName ?? "the opponent"
+              }`,
+              Math.min(contact.confidence, previous.confidence, 0.92),
+              3.5,
+              `Opponent touch followed at least 0.8 s of confirmed control within ${gap.toFixed(2)} s.`,
             );
           }
         } else if (
           previous.playerId !== contact.playerId &&
           gap >= 0.12 &&
-          gap <= 6
+          gap <= 3 &&
+          Math.hypot(
+            contact.position.x - previous.position.x,
+            contact.position.z - previous.position.z,
+          ) >= 600
         ) {
           addContactEvent(
             "pass",
@@ -565,6 +643,7 @@ export function analyzeReplayTactics(
             `${previous.playerName} → ${contact.playerName}`,
             Math.min(contact.confidence, previous.confidence, 0.94),
             2.5,
+            `Two high-confidence teammate touches were ${gap.toFixed(2)} s and at least 6 m apart.`,
           );
         }
       }
@@ -575,15 +654,24 @@ export function analyzeReplayTactics(
   }
 
   const controlled = possessionSeconds[0] + possessionSeconds[1];
-  if (openPossessionSegment) {
-    openPossessionSegment.end = dataset.duration;
-    if (openPossessionSegment.end > openPossessionSegment.start) {
-      possessionSegments.push(openPossessionSegment);
-    }
-  }
+  const liveSeconds = dataset.liveDuration ?? Math.max(0, dataset.duration);
+  const bluePercent = liveSeconds
+    ? (possessionSeconds[0] / liveSeconds) * 100
+    : 0;
+  const orangePercent = liveSeconds
+    ? (possessionSeconds[1] / liveSeconds) * 100
+    : 0;
+  const controlCoveragePercent = Math.min(100, bluePercent + orangePercent);
+  const neutralPercent = Math.max(0, 100 - controlCoveragePercent);
   const plays = groupTacticalPlays(events, dataset.duration);
+  const players: Record<string, number[]> = {};
+  const playerMaxima: Record<string, number> = {};
+  for (const [id, grid] of playerGrids) {
+    players[id] = grid;
+    playerMaxima[id] = maximum(grid);
+  }
   return {
-    version: 3,
+    version: 4,
     events,
     contacts,
     plays,
@@ -591,9 +679,12 @@ export function analyzeReplayTactics(
     possession: {
       blueSeconds: possessionSeconds[0],
       orangeSeconds: possessionSeconds[1],
-      neutralSeconds,
-      bluePercent: controlled ? (possessionSeconds[0] / controlled) * 100 : 50,
-      orangePercent: controlled ? (possessionSeconds[1] / controlled) * 100 : 50,
+      neutralSeconds: Math.max(neutralSeconds, liveSeconds - controlled),
+      liveSeconds,
+      bluePercent,
+      orangePercent,
+      neutralPercent,
+      controlCoveragePercent,
     },
     attackDirection: {
       blue: directions[0],
@@ -606,11 +697,13 @@ export function analyzeReplayTactics(
       orange,
       ball,
       pressure,
+      players,
       maxima: {
         blue: maximum(blue),
         orange: maximum(orange),
         ball: maximum(ball),
         pressure: maximum(pressure),
+        players: playerMaxima,
       },
     },
   };

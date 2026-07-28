@@ -21,6 +21,8 @@ import {
   resolveReplayContacts,
 } from "../lib/contactAnalysis";
 import { analyzeRotations } from "../lib/rotationAnalysis";
+import { computeBoostEfficiency } from "../lib/playerInsights";
+import { attachLivePlay } from "../lib/livePlay";
 
 type LoadMessage = {
   type: "load";
@@ -95,7 +97,8 @@ workerScope.onmessage = async (event: MessageEvent<LoadMessage>) => {
     const analysisDataset = new BinaryReplayAdapter(
       binaryMotion.descriptor,
       binaryMotion.buffer,
-    ).buildAnalysisDataset();
+    ).buildAnalysisDataset(4000);
+    attachLivePlay(analysisDataset, normalizedReplay);
     const contacts = resolveReplayContacts(
       analysisDataset,
       nativeContactMarkers(raw, binaryMotion.descriptor.rawStartTime),
@@ -104,14 +107,23 @@ workerScope.onmessage = async (event: MessageEvent<LoadMessage>) => {
     const rotationAnalysis = analyzeRotations(
       analysisDataset,
       tacticalAnalysis.attackDirection,
+      tacticalAnalysis,
     );
-    const analysisStats = deriveReplayStats(normalizedReplay);
+    const analysisStats = deriveReplayStats(normalizedReplay, raw.meta);
     const postMatchReport = buildPostMatchReport(
       tacticalAnalysis,
       analysisDataset,
       analysisStats,
       normalizedReplay.timelineEvents,
       rotationAnalysis,
+      normalizedReplay.boostPads,
+    );
+    // `replay.boostPads` is stripped below (see comment) before the client
+    // ever sees it, so anything the UI needs from pad pickups has to be
+    // precomputed here, same as `analysisStats`/`postMatchReport`.
+    const boostEfficiency = computeBoostEfficiency(
+      normalizedReplay.boostPads,
+      analysisDataset,
     );
     const tacticalTimelineEvents = tacticalAnalysis.events.map((event) => ({
       id: event.id,
@@ -141,6 +153,9 @@ workerScope.onmessage = async (event: MessageEvent<LoadMessage>) => {
       tacticalAnalysis,
       postMatchReport,
       rotationAnalysis,
+      boostEfficiency,
+      analysisLiveIntervals: analysisDataset.liveIntervals,
+      analysisLiveDuration: analysisDataset.liveDuration,
       timelineEvents: [
         ...normalizedReplay.timelineEvents,
         ...tacticalTimelineEvents,

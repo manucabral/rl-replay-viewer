@@ -38,11 +38,46 @@ describe("rotation analysis", () => {
     expect(analysis.segments.some((segment) => segment.role === "first")).toBe(
       true,
     );
-    expect(analysis.segments.some((segment) => segment.role === "third")).toBe(
+    expect(analysis.segments.some((segment) => segment.role === "second")).toBe(
       true,
+    );
+    expect(analysis.segments.some((segment) => segment.role === "third")).toBe(
+      false,
     );
     expect(
       analysis.findings.some((finding) => finding.kind === "no_last_man"),
     ).toBe(true);
+    expect(analysis.teamSize).toBe(2);
+    expect(analysis.format).toBe("doubles");
+    expect(
+      analysis.findings.some((finding) => finding.kind === "rotation_cut"),
+    ).toBe(false);
+  });
+
+  it("keeps a distinct third man role in Standard", () => {
+    const players = ["first", "second", "third"].map((id, index) => ({
+      id,
+      name: id,
+      team: 0 as const,
+      stride: 7 as const,
+      samples: new Float32Array([
+        0, index * 700, 100, 700 - index * 900, 0, 50, 0,
+        2, index * 700, 100, 700 - index * 900, 0, 50, 0,
+      ]),
+    }));
+    const dataset: ReplayAnalysisDataset = {
+      duration: 2,
+      ballStride: 5,
+      ball: new Float32Array([0, 0, 100, 500, 0, 2, 0, 100, 500, 0]),
+      players,
+    };
+
+    const analysis = analyzeRotations(dataset, { blue: 1, orange: -1 });
+
+    expect(analysis.format).toBe("standard");
+    expect(analysis.teamSize).toBe(3);
+    expect(analysis.segments.some((segment) => segment.role === "third")).toBe(
+      true,
+    );
   });
 });

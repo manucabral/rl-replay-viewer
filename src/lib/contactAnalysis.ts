@@ -22,7 +22,24 @@ export interface ReplayContact {
   contactGap: number | null;
   attributionDistance: number | null;
   confidence: number;
+  impactSpeedDelta?: number;
+  intensity?: "soft" | "medium" | "hard" | "dodge";
   source: "native-attributed" | "native-team-marker";
+}
+
+function ballSpeedAt(dataset: ReplayAnalysisDataset, time: number): number {
+  const base = sampleBase(dataset.ball, dataset.ballStride, time);
+  return dataset.ball[base + 4] || 0;
+}
+
+export function classifyContactIntensity(
+  speedDelta: number,
+  dodgeContact: boolean,
+): ReplayContact["intensity"] {
+  if (dodgeContact) return "dodge";
+  if (speedDelta >= 900) return "hard";
+  if (speedDelta >= 320) return "medium";
+  return "soft";
 }
 
 function remoteId(value: unknown): string | null {
@@ -71,6 +88,26 @@ function sampleBase(
   return low * stride;
 }
 
+function interpolatedPosition(
+  samples: Float32Array,
+  stride: number,
+  time: number,
+): { x: number; y: number; z: number } {
+  const base = sampleBase(samples, stride, time);
+  const nextBase = Math.min(base + stride, samples.length - stride);
+  const start = samples[base] || 0;
+  const end = samples[nextBase] || start;
+  const alpha =
+    nextBase === base || end <= start
+      ? 0
+      : Math.max(0, Math.min(1, (time - start) / (end - start)));
+  return {
+    x: samples[base + 1] + (samples[nextBase + 1] - samples[base + 1]) * alpha,
+    y: samples[base + 2] + (samples[nextBase + 2] - samples[base + 2]) * alpha,
+    z: samples[base + 3] + (samples[nextBase + 3] - samples[base + 3]) * alpha,
+  };
+}
+
 function distanceToBall(
   track: ReplayAnalysisTrack,
   time: number,
@@ -78,11 +115,11 @@ function distanceToBall(
   by: number,
   bz: number,
 ): number {
-  const base = sampleBase(track.samples, track.stride, time);
+  const player = interpolatedPosition(track.samples, track.stride, time);
   return Math.hypot(
-    track.samples[base + 1] - bx,
-    track.samples[base + 2] - by,
-    track.samples[base + 3] - bz,
+    player.x - bx,
+    player.y - by,
+    player.z - bz,
   );
 }
 
@@ -94,10 +131,14 @@ export function resolveReplayContacts(
     dataset.players.map((player) => [player.id, player]),
   );
   return markers.map((marker, index) => {
-    const ballBase = sampleBase(dataset.ball, dataset.ballStride, marker.time);
-    const bx = dataset.ball[ballBase + 1] || 0;
-    const by = dataset.ball[ballBase + 2] || 0;
-    const bz = dataset.ball[ballBase + 3] || 0;
+    const ball = interpolatedPosition(
+      dataset.ball,
+      dataset.ballStride,
+      marker.time,
+    );
+    const bx = ball.x;
+    const by = ball.y;
+    const bz = ball.z;
     let player =
       (marker.playerId && playersById.get(marker.playerId)) || null;
     let attributionDistance: number | null = null;
@@ -141,7 +182,11 @@ export function resolveReplayContacts(
             ? 0.86
             : attributionDistance <= 420
               ? 0.72
-              : 0.56;
+          : 0.56;
+    const impactSpeedDelta = Math.abs(
+      ballSpeedAt(dataset, marker.time + 0.08) -
+        ballSpeedAt(dataset, Math.max(0, marker.time - 0.08)),
+    );
     return {
       id: `contact-${marker.frame}-${index}`,
       time: marker.time,
@@ -154,6 +199,11 @@ export function resolveReplayContacts(
       contactGap: marker.contactGap,
       attributionDistance,
       confidence,
+      impactSpeedDelta,
+      intensity: classifyContactIntensity(
+        impactSpeedDelta,
+        marker.dodgeContact,
+      ),
       source: exactAttribution
         ? "native-attributed"
         : "native-team-marker",

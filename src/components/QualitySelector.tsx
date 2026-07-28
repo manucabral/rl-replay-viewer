@@ -11,47 +11,21 @@ export const QualitySelector = memo(function QualitySelector({
   onChange,
 }: QualitySelectorProps) {
   return (
-    <div className="quality-selector" role="group" aria-label="Render quality">
-      <span className="quality-selector__label">RENDER</span>
-      <button
-        type="button"
-        className={value === "auto" ? "is-active is-auto" : ""}
-        aria-pressed={value === "auto"}
-        onClick={() => onChange("auto")}
-        title="Coordinates resolution, materials, stadium, shadows and culling"
-      >
-        Auto
-        <small>30</small>
-      </button>
-      <button
-        type="button"
-        className={value === "extreme" ? "is-active is-extreme" : ""}
-        aria-pressed={value === "extreme"}
-        onClick={() => onChange("extreme")}
-        title="30 FPS, simplified cars and minimum resolution"
-      >
-        Extreme
-        <small>30</small>
-      </button>
-      <button
-        type="button"
-        className={value === "fluid" ? "is-active" : ""}
-        aria-pressed={value === "fluid"}
-        onClick={() => onChange("fluid")}
-      >
-        Fluid
-        <small>30</small>
-      </button>
-      <button
-        type="button"
-        className={value === "max" ? "is-active" : ""}
-        aria-pressed={value === "max"}
-        onClick={() => onChange("max")}
-        title="30 FPS, max DPR 1.0, adaptive shadows and stadium"
-      >
-        Max
-        <small>30</small>
-      </button>
-    </div>
+    <label className="quality-selector">
+      <span className="quality-selector__label">QUALITY</span>
+      <span className="quality-selector__control">
+        <select
+          value={value}
+          onChange={(event) => onChange(event.target.value as RenderQuality)}
+          aria-label="Render quality"
+        >
+          <option value="auto">Auto · Recommended</option>
+          <option value="extreme">Extreme · Performance</option>
+          <option value="fluid">Fluid · HD</option>
+          <option value="max">Max · 1080p</option>
+        </select>
+        <i aria-hidden="true" />
+      </span>
+    </label>
   );
 });

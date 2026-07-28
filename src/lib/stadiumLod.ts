@@ -24,6 +24,7 @@ const DECORATIVE_PATTERN =
   /advert|banner|banni|glow|gradient|detail|hexagone|transparent/i;
 const ESSENTIAL_PATTERN =
   /terrain|field|sol|floor|pitch|cage|goal|but|wall|mur|contour|ligne|line|centre|center|roof|plafond/i;
+const STOCK_FIELD_DETAIL_PATTERN = /^(?:Détail_Metal|Field_Mid_A)/i;
 
 function materialsOf(mesh: Mesh): Material[] {
   return Array.isArray(mesh.material) ? mesh.material : [mesh.material];
@@ -33,11 +34,15 @@ export function stadiumMeshVisible(
   mesh: Mesh,
   level: StadiumLodLevel,
 ): boolean {
-  if (level === "full") return true;
   const signature = [
     mesh.name,
     ...materialsOf(mesh).map((material) => material.name),
   ].join(" ");
+  // These raised metal arrows belong to the generic stadium and overlap the
+  // Rocket League boost-pad layout. Exclude them before batching as well as
+  // from every LOD; otherwise their merged copy remains visible.
+  if (STOCK_FIELD_DETAIL_PATTERN.test(mesh.name)) return false;
+  if (level === "full") return true;
   if (ESSENTIAL_PATTERN.test(signature)) return true;
   if (DECORATIVE_PATTERN.test(signature)) return false;
   if (level === "minimal") {

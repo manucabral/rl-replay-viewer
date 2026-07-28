@@ -19,9 +19,6 @@ export const BroadcastHud = memo(function BroadcastHud({
     snapshot.currentTime,
   );
   const clock = getReplayClock(replay, snapshot.currentTime);
-  const countdown = snapshot.activeMetadata?.kind === "kickoff-countdown"
-    ? snapshot.activeMetadata.countdown
-    : null;
 
   return (
     <div className="broadcast-hud" aria-live="polite">
@@ -54,13 +51,6 @@ export const BroadcastHud = memo(function BroadcastHud({
           </div>
         </div>
       </div>
-
-      {countdown !== null && countdown > 0 ? (
-        <div className="kickoff-countdown" aria-label={`Kickoff in ${countdown}`}>
-          <span>{Math.ceil(countdown)}</span>
-          <small>GET READY</small>
-        </div>
-      ) : null}
     </div>
   );
 });
