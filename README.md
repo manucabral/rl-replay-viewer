@@ -60,13 +60,3 @@ $env:RL_REPLAY_FIXTURE="C:\path\to\replay.replay"
 npm run test:e2e
 ```
 
-## Scope
-
-Positions, rotations, cameras, boost and events are reconstructed from the
-replay. A handful of car models are rendered exactly (Octane, Fennec,
-Dominus, Breakout, Merc, Mantis, X-Devil); others fall back to the closest
-hitbox family. Cosmetics, exact decals, original audio and stadium variants
-are not included.
-
-The viewer code is MIT licensed. 3D asset provenance hasn't been reviewed
-yet, so this project is for local use only for now.

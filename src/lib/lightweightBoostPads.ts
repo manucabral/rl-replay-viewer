@@ -1,6 +1,5 @@
 import {
   AdditiveBlending,
-  Color,
   CylinderGeometry,
   DynamicDrawUsage,
   IcosahedronGeometry,
@@ -10,7 +9,6 @@ import {
   RingGeometry,
   type BufferGeometry,
   type ColorRepresentation,
-  type Material,
 } from "three";
 import type {
   PlayerPlugin,
@@ -25,16 +23,16 @@ type BoostPadEntity = {
   position: { x: number; y: number };
 };
 
+interface PadLayer {
+  mesh: InstancedMesh;
+  y: number;
+}
+
 interface PadInstance {
   entity: BoostPadEntity;
   instance: number;
   layers: PadLayer[];
-  available: boolean;
-}
-
-interface PadLayer {
-  mesh: InstancedMesh;
-  y: number;
+  isAvailable: boolean;
 }
 
 interface OriginalPadAssets {
@@ -53,10 +51,12 @@ const availableSmall = 0xffd83d;
 const availableBig = 0xffb000;
 const availableSmallCore = 0xffffb5;
 const availableBigCore = 0xffe066;
-const depletedSmall = 0xa88b28;
-const depletedBig = 0x9f7618;
-const depletedCore = 0xc6a83c;
 const transformHelper = new Object3D();
+// A boost pad's disc disappears while depleted and pops back on respawn,
+// matching Rocket League. Zero scale would leave the instance matrix
+// singular, so shrink to a near-zero epsilon instead of hiding it any other
+// way (keeps this a single instanced mesh per layer, four draw calls total).
+const hiddenScale = 0.0001;
 
 export type BoostCullingLevel = "full" | "adaptive" | "aggressive";
 
@@ -70,9 +70,10 @@ function createMaterial(color: ColorRepresentation, opacity = 1) {
     transparent: true,
     opacity,
     depthWrite: false,
-    depthTest: false,
+    // Pads are additive, but they still belong on the pitch. Disabling depth
+    // testing made all 34 instances shine through cars, walls and the field.
+    depthTest: true,
     blending: AdditiveBlending,
-    vertexColors: true,
     toneMapped: false,
   });
 }
@@ -106,19 +107,18 @@ async function loadOriginalAssets(
   return { small, bigBase, bigGlow };
 }
 
-function createOriginalMaterial(glow = false) {
+function createOriginalMaterial(color: ColorRepresentation, glow = false) {
   return new MeshBasicMaterial({
-    color: 0xffffff,
+    color,
     // UE3's exported sheet is a packed material mask, not a conventional
-    // diffuse. The original mesh supplies the silhouette; the live instance
-    // color supplies an unambiguous yellow without black RGB channels.
+    // diffuse. The original mesh supplies the silhouette; the material's
+    // solid color supplies an unambiguous yellow without black RGB channels.
     map: null,
     transparent: true,
     opacity: glow ? 0.88 : 0.96,
     depthWrite: false,
-    depthTest: false,
+    depthTest: true,
     blending: AdditiveBlending,
-    vertexColors: true,
     toneMapped: false,
   });
 }
@@ -129,10 +129,10 @@ function createLayer(
     | CylinderGeometry
     | IcosahedronGeometry
     | RingGeometry,
-  material: Material,
+  material: MeshBasicMaterial,
   count: number,
   y: number,
-) {
+): PadLayer {
   const mesh = new InstancedMesh(geometry, material, count);
   mesh.instanceMatrix.setUsage(DynamicDrawUsage);
   mesh.frustumCulled = false;
@@ -142,51 +142,35 @@ function createLayer(
 
 function createOriginalLayer(
   geometry: BufferGeometry,
+  color: ColorRepresentation,
   count: number,
   name: string,
   glow = false,
-) {
-  const layer = createLayer(
-    geometry,
-    createOriginalMaterial(glow),
-    count,
-    0,
-  );
+): PadLayer {
+  const layer = createLayer(geometry, createOriginalMaterial(color, glow), count, 0);
   layer.mesh.name = name;
   return layer;
 }
 
-function setInstanceTransform(
-  layer: PadLayer,
-  instance: number,
-  entity: BoostPadEntity,
-) {
-  transformHelper.position.set(entity.position.x, layer.y, entity.position.y);
-  transformHelper.scale.set(1, 1, 1);
-  transformHelper.updateMatrix();
-  layer.mesh.setMatrixAt(instance, transformHelper.matrix);
+function setInstanceScale(pad: PadInstance) {
+  pad.layers.forEach((layer) => {
+    transformHelper.position.set(
+      pad.entity.position.x,
+      layer.y,
+      pad.entity.position.y,
+    );
+    transformHelper.scale.setScalar(pad.isAvailable ? 1 : hiddenScale);
+    transformHelper.updateMatrix();
+    layer.mesh.setMatrixAt(pad.instance, transformHelper.matrix);
+    layer.mesh.instanceMatrix.needsUpdate = true;
+  });
 }
 
-function updatePadColor(pad: PadInstance, force = false) {
-  const available = pad.entity.isAvailable;
-  if (!force && available === pad.available) return;
-  pad.available = available;
-  const shell = available
-    ? pad.entity.isBig
-      ? availableBig
-      : availableSmall
-    : pad.entity.isBig
-      ? depletedBig
-      : depletedSmall;
-  const core = available
-    ? pad.entity.isBig
-      ? availableBigCore
-      : availableSmallCore
-    : depletedCore;
-  pad.layers.forEach((layer, index) => {
-    layer.mesh.setColorAt(pad.instance, new Color(index === 0 ? shell : core));
-    if (layer.mesh.instanceColor) layer.mesh.instanceColor.needsUpdate = true;
-  });
+function updatePadAvailability(pad: PadInstance, force = false) {
+  const isAvailable = pad.entity.isAvailable;
+  if (!force && isAvailable === pad.isAvailable) return;
+  pad.isAvailable = isAvailable;
+  setInstanceScale(pad);
 }
 
 function teardownLayers(context: PlayerPluginContext, layers: PadLayer[]) {
@@ -202,8 +186,9 @@ function teardownLayers(context: PlayerPluginContext, layers: PadLayer[]) {
 }
 
 /**
- * Low-draw-call boost visualization. All mini pads share two instanced meshes
- * and all full pads share two more, while preserving each pad's live state.
+ * Low-draw-call boost visualization. All mini pads share two instanced
+ * meshes and all full pads share two more (four draw calls total), while
+ * each pad's live availability toggles its own instance scale to zero.
  */
 export function createLightweightBoostPadsPlugin(): LightweightBoostPadsPlugin {
   let layers: PadLayer[] = [];
@@ -227,30 +212,32 @@ export function createLightweightBoostPadsPlugin(): LightweightBoostPadsPlugin {
 
     const smallLayers = [
       createLayer(
-        new CylinderGeometry(66, 59, 12, 18),
-        createMaterial(0xffffff, 1),
+        // Match Rocket League's rendered footprint. The previous 66 UU
+        // radius made small pads almost fifty percent too wide.
+        new CylinderGeometry(45, 41.4, 8, 24),
+        createMaterial(availableSmall, 1),
         small.length,
-        19,
+        20,
       ),
       createLayer(
-        new CylinderGeometry(40, 40, 15, 18),
-        createMaterial(0xffffff, 1),
+        new CylinderGeometry(21, 21, 5, 20),
+        createMaterial(availableSmallCore, 0.78),
         small.length,
-        27,
+        25,
       ),
     ];
     const bigLayers = [
       createLayer(
-        new CylinderGeometry(104, 104, 8, 20),
-        createMaterial(0xffffff, 0.96),
+        new CylinderGeometry(76, 76, 7, 28),
+        createMaterial(availableBig, 0.72),
         big.length,
-        12,
+        20,
       ),
       createLayer(
-        new IcosahedronGeometry(52, 1),
-        createMaterial(0xffffff, 1),
+        new IcosahedronGeometry(37, 2),
+        createMaterial(availableBigCore, 0.82),
         big.length,
-        148,
+        140,
       ),
     ];
     smallLayers[0].mesh.name = "boost-pad-small-shell";
@@ -261,24 +248,31 @@ export function createLightweightBoostPadsPlugin(): LightweightBoostPadsPlugin {
     layers.forEach(({ mesh }) => context.scene.add(mesh));
     if (context.container) {
       context.container.dataset.boostPadDrawCalls = String(layers.length);
+      context.container.dataset.boostPadCount = String(entities.length);
+      context.container.dataset.boostPadSmallCount = String(small.length);
+      context.container.dataset.boostPadBigCount = String(big.length);
+      context.container.dataset.boostPadLayout =
+        entities.length === 34 && small.length === 28 && big.length === 6
+          ? "34-valid"
+          : "incomplete";
     }
 
-    const register = (entity: BoostPadEntity, index: number, padLayers: PadLayer[]) => {
-      padLayers.forEach((layer) => setInstanceTransform(layer, index, entity));
+    const register = (
+      entity: BoostPadEntity,
+      index: number,
+      padLayers: PadLayer[],
+    ) => {
       const pad: PadInstance = {
         entity,
         instance: index,
         layers: padLayers,
-        available: !entity.isAvailable,
+        isAvailable: !entity.isAvailable,
       };
-      updatePadColor(pad, true);
+      updatePadAvailability(pad, true);
       pads.push(pad);
     };
     small.forEach((entity, index) => register(entity, index, smallLayers));
     big.forEach((entity, index) => register(entity, index, bigLayers));
-    layers.forEach(({ mesh }) => {
-      mesh.instanceMatrix.needsUpdate = true;
-    });
 
     if (!USE_EXPERIMENTAL_ORIGINAL_MESHES) {
       if (context.container) {
@@ -301,6 +295,7 @@ export function createLightweightBoostPadsPlugin(): LightweightBoostPadsPlugin {
         const originalSmall = [
           createOriginalLayer(
             assets.small,
+            availableSmall,
             small.length,
             "boost-pad-small-shell",
           ),
@@ -308,11 +303,13 @@ export function createLightweightBoostPadsPlugin(): LightweightBoostPadsPlugin {
         const originalBig = [
           createOriginalLayer(
             assets.bigBase,
+            availableBig,
             big.length,
             "boost-pad-big-shell",
           ),
           createOriginalLayer(
             assets.bigGlow,
+            availableBigCore,
             big.length,
             "boost-pad-big-core",
             true,
@@ -325,9 +322,6 @@ export function createLightweightBoostPadsPlugin(): LightweightBoostPadsPlugin {
           register(entity, index, originalSmall),
         );
         big.forEach((entity, index) => register(entity, index, originalBig));
-        layers.forEach(({ mesh }) => {
-          mesh.instanceMatrix.needsUpdate = true;
-        });
         context.container.dataset.boostPadSource =
           "rocket-league-eurostadium-static";
         context.container.dataset.boostPadDrawCalls = String(layers.length);
@@ -349,7 +343,7 @@ export function createLightweightBoostPadsPlugin(): LightweightBoostPadsPlugin {
     if (currentPadMap !== activePadMap) {
       setup(context);
     }
-    for (const pad of pads) updatePadColor(pad);
+    for (const pad of pads) updatePadAvailability(pad);
   };
 
   return {
@@ -370,6 +364,10 @@ export function createLightweightBoostPadsPlugin(): LightweightBoostPadsPlugin {
       if (context.container) {
         delete context.container.dataset.boostPadSource;
         delete context.container.dataset.boostPadDrawCalls;
+        delete context.container.dataset.boostPadCount;
+        delete context.container.dataset.boostPadSmallCount;
+        delete context.container.dataset.boostPadBigCount;
+        delete context.container.dataset.boostPadLayout;
       }
     },
   };

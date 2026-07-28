@@ -115,6 +115,18 @@ test("loads and controls a real replay", async ({ page }, testInfo) => {
     "4",
   );
   await expect(page.locator(".three-viewport")).toHaveAttribute(
+    "data-boost-pad-layout",
+    "34-valid",
+  );
+  await expect(page.locator(".three-viewport")).toHaveAttribute(
+    "data-boost-pad-small-count",
+    "28",
+  );
+  await expect(page.locator(".three-viewport")).toHaveAttribute(
+    "data-boost-pad-big-count",
+    "6",
+  );
+  await expect(page.locator(".three-viewport")).toHaveAttribute(
     "data-replay-audio",
     "original-banks",
   );
