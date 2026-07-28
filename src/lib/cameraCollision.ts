@@ -9,7 +9,12 @@ const CAMERA_MAX_HEIGHT = 2025;
 const WALL_PADDING = 24;
 // RL allows a recorded distance as low as 100 UU. Keep the guard below that
 // value so it prevents clipping through the hitbox without rewriting presets.
-const MIN_FOLLOW_DISTANCE = 72;
+// 72 UU only covers the center-to-nose distance of the smallest hitboxes;
+// larger cars (Dominus, Breakout) clip during a fast ballcam <-> car-cam
+// swing where the camera's path passes closer than that to the car body
+// without ever reading as "closer than 72 from center". Raise the floor
+// closer to the 100 UU ceiling for more swing clearance.
+const MIN_FOLLOW_DISTANCE = 95;
 // Both rates are per second of wall-clock time (not per frame), so the ease
 // feels the same regardless of the render's current FPS target (30 or 60).
 // Tightening still converges in ~2 frames at 30 FPS — fast enough that the

@@ -107,12 +107,12 @@ test("loads and controls a real replay", async ({ page }, testInfo) => {
   );
   await expect(page.locator(".three-viewport")).toHaveAttribute(
     "data-boost-pad-source",
-    "optimized-yellow-instanced",
+    "rocket-league-eurostadium-static",
     { timeout: 15_000 },
   );
   await expect(page.locator(".three-viewport")).toHaveAttribute(
     "data-boost-pad-draw-calls",
-    "4",
+    "3",
   );
   await expect(page.locator(".three-viewport")).toHaveAttribute(
     "data-boost-pad-layout",

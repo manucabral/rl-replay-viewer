@@ -289,6 +289,12 @@ export function installPlayerPerformanceController(
     // Extreme, where every millisecond of frame budget already goes toward
     // holding 30 FPS on the weakest devices.
     postProcessingPlugin?.setFxaaEnabled(quality !== "extreme");
+    // Bloom adds a second, smaller offscreen scene render every frame — only
+    // worth it on Max, or on Auto once the LOD has settled at "high" (the
+    // same "healthy" signal the rest of this file gates optional effects on).
+    postProcessingPlugin?.setBloomEnabled(
+      quality === "max" || (quality === "auto" && lodLevel === "high"),
+    );
   };
   applyPostProcessing();
 
@@ -320,6 +326,7 @@ export function installPlayerPerformanceController(
       overlayPlugin?.setLevel(nextLevel);
       boostTrailsPlugin?.setLevel(nextLevel);
       viewport.dataset.renderLod = nextLevel;
+      applyPostProcessing();
     }
     const materialLevel =
       quality === "max"

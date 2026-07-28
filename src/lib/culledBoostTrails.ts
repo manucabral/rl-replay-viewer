@@ -16,6 +16,7 @@ import type {
   PlayerRenderContext,
 } from "@rlrml/player";
 import type { LodLevel } from "./automaticLod";
+import { BLOOM_LAYER } from "./postProcessing";
 
 export interface CulledBoostTrailsPlugin extends PlayerPlugin {
   setLevel: (level: LodLevel) => void;
@@ -97,6 +98,8 @@ export function createCulledBoostTrailsPlugin(): CulledBoostTrailsPlugin {
     core.instanceMatrix.setUsage(DynamicDrawUsage);
     outer.frustumCulled = false;
     core.frustumCulled = false;
+    outer.layers.enable(BLOOM_LAYER);
+    core.layers.enable(BLOOM_LAYER);
     for (let index = 0; index < count; index += 1) {
       outer.setMatrixAt(index, hiddenMatrix);
       core.setMatrixAt(index, hiddenMatrix);

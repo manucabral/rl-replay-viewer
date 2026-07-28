@@ -59,6 +59,7 @@ describe("camera-aware replay audio", () => {
       doubleJump: false,
       dodge: false,
       pendingWavedashAt: -Infinity,
+      hasJumpedThisAirtime: false,
     };
     expect(
       resolveNativeMechanicSounds(
@@ -89,5 +90,71 @@ describe("camera-aware replay audio", () => {
         1.8,
       ),
     ).toEqual(["wavedash"]);
+  });
+
+  it("falls back to the plain jump sound when double-jump/dodge fires without a prior jump", () => {
+    const state = {
+      airborne: false,
+      jump: false,
+      doubleJump: false,
+      dodge: false,
+      pendingWavedashAt: -Infinity,
+      hasJumpedThisAirtime: false,
+    };
+    // Launched into the air by a ball hit (no jump input), then the first
+    // air input is a double jump: no confirmed first jump exists yet, so it
+    // should downgrade to the plain jump sound rather than "doubleJump".
+    expect(
+      resolveNativeMechanicSounds(
+        state,
+        { jump: false, doubleJump: true, dodge: false, y: 200 },
+        1,
+      ),
+    ).toEqual(["jump"]);
+    // A second air input now correctly counts as the real double jump.
+    state.doubleJump = false;
+    expect(
+      resolveNativeMechanicSounds(
+        state,
+        { jump: false, doubleJump: true, dodge: false, y: 220 },
+        1.2,
+      ),
+    ).toEqual(["doubleJump"]);
+  });
+
+  it("ignores a stale double-jump flag that flickers after landing", () => {
+    const state = {
+      airborne: false,
+      jump: false,
+      doubleJump: false,
+      dodge: false,
+      pendingWavedashAt: -Infinity,
+      hasJumpedThisAirtime: false,
+    };
+    // Normal single jump, lands cleanly.
+    expect(
+      resolveNativeMechanicSounds(
+        state,
+        { jump: true, doubleJump: false, dodge: false, y: 90 },
+        1,
+      ),
+    ).toEqual(["jump"]);
+    state.jump = false;
+    expect(
+      resolveNativeMechanicSounds(
+        state,
+        { jump: false, doubleJump: false, dodge: false, y: 10 },
+        1.4,
+      ),
+    ).toEqual([]);
+    // A stale doubleJump flag flickering on the ground, well after landing,
+    // must not retroactively play the double-jump sound.
+    expect(
+      resolveNativeMechanicSounds(
+        state,
+        { jump: false, doubleJump: true, dodge: false, y: 10 },
+        2,
+      ),
+    ).toEqual([]);
   });
 });

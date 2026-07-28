@@ -16,6 +16,7 @@ import type {
   PlayerRenderContext,
 } from "@rlrml/player";
 import { parsePskxStaticMesh } from "./pskxStaticMesh";
+import { BLOOM_LAYER } from "./postProcessing";
 
 type BoostPadEntity = {
   isBig: boolean;
@@ -42,11 +43,6 @@ interface OriginalPadAssets {
 }
 
 const BOOST_PAD_ROOT = "models/boost-pads/";
-// The extracted UE3 mesh depends on a packed, multi-channel material graph.
-// Rendering it as a regular web material produces black geometry. Keep the
-// source assets archived, but use the yellow instanced representation until
-// that full material graph is reproduced.
-const USE_EXPERIMENTAL_ORIGINAL_MESHES = false;
 const availableSmall = 0xffd83d;
 const availableBig = 0xffb000;
 const availableSmallCore = 0xffffb5;
@@ -111,8 +107,8 @@ function createOriginalMaterial(color: ColorRepresentation, glow = false) {
   return new MeshBasicMaterial({
     color,
     // UE3's exported sheet is a packed material mask, not a conventional
-    // diffuse. The original mesh supplies the silhouette; the material's
-    // solid color supplies an unambiguous yellow without black RGB channels.
+    // diffuse, so it isn't sampled here. The original mesh supplies the
+    // silhouette; a flat instance color supplies the yellow.
     map: null,
     transparent: true,
     opacity: glow ? 0.88 : 0.96,
@@ -137,6 +133,7 @@ function createLayer(
   mesh.instanceMatrix.setUsage(DynamicDrawUsage);
   mesh.frustumCulled = false;
   mesh.renderOrder = 140;
+  mesh.layers.enable(BLOOM_LAYER);
   return { mesh, y };
 }
 
@@ -273,15 +270,13 @@ export function createLightweightBoostPadsPlugin(): LightweightBoostPadsPlugin {
     };
     small.forEach((entity, index) => register(entity, index, smallLayers));
     big.forEach((entity, index) => register(entity, index, bigLayers));
-
-    if (!USE_EXPERIMENTAL_ORIGINAL_MESHES) {
-      if (context.container) {
-        context.container.dataset.boostPadSource =
-          "optimized-yellow-instanced";
-      }
-      return;
+    if (context.container) {
+      context.container.dataset.boostPadSource = "optimized-yellow-instanced";
     }
 
+    // The flat instanced primitives above render instantly; swap in the
+    // original UE3 pad meshes once they've fetched and parsed so there's no
+    // pop-in delay waiting on the network.
     void loadOriginalAssets(context)
       .then((assets) => {
         if (generation !== setupGeneration) {

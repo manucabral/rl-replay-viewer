@@ -45,6 +45,11 @@ interface CarAudioState {
   doubleJump: boolean;
   dodge: boolean;
   pendingWavedashAt: number;
+  // Whether a first jump has actually sounded during the current airborne
+  // phase. Some replays surface the double-jump/dodge flag without ever
+  // reporting the initial jump edge (a dropped sample), which used to play
+  // the double-jump sound — late — for what was really just a normal jump.
+  hasJumpedThisAirtime: boolean;
 }
 
 export type NativeMechanicSound =
@@ -60,14 +65,35 @@ export function resolveNativeMechanicSounds(
 ): NativeMechanicSound[] {
   const sounds: NativeMechanicSound[] = [];
   const landed = previous.airborne && current.y <= 65;
+  const wasAirborne = previous.airborne || current.y > 65;
   const jumpEdge = current.jump && !previous.jump;
   const doubleJumpEdge =
     current.doubleJump && !previous.doubleJump && !current.dodge;
   const dodgeEdge = current.dodge && !previous.dodge;
-  if (jumpEdge) sounds.push("jump");
-  if (doubleJumpEdge) sounds.push("doubleJump");
-  if (dodgeEdge && (previous.airborne || current.y > 65)) {
-    sounds.push("dodge");
+
+  if (jumpEdge) {
+    sounds.push("jump");
+    previous.hasJumpedThisAirtime = true;
+  }
+  // A double-jump/dodge only makes sense as a second input in the air, and
+  // only once a first jump has actually sounded — otherwise fall back to the
+  // plain jump sound instead of playing "double jump" for what is really a
+  // single, normal jump.
+  if (doubleJumpEdge && wasAirborne) {
+    if (previous.hasJumpedThisAirtime) {
+      sounds.push("doubleJump");
+    } else {
+      sounds.push("jump");
+      previous.hasJumpedThisAirtime = true;
+    }
+  }
+  if (dodgeEdge && wasAirborne) {
+    if (previous.hasJumpedThisAirtime) {
+      sounds.push("dodge");
+    } else {
+      sounds.push("jump");
+      previous.hasJumpedThisAirtime = true;
+    }
     if (current.y < 155) previous.pendingWavedashAt = time;
   }
   if (
@@ -81,6 +107,7 @@ export function resolveNativeMechanicSounds(
   previous.airborne = landed
     ? false
     : previous.airborne || jumpEdge || current.y > 65;
+  if (landed) previous.hasJumpedThisAirtime = false;
   previous.jump = current.jump;
   previous.doubleJump = current.doubleJump;
   previous.dodge = current.dodge;
@@ -304,6 +331,7 @@ export function createReplayAudioPlugin(
           doubleJump: doubleJumpActive,
           dodge: dodgeActive,
           pendingWavedashAt: -Infinity,
+          hasJumpedThisAirtime: false,
         });
         continue;
       }
