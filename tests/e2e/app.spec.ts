@@ -133,6 +133,20 @@ test("loads and controls a real replay", async ({ page }, testInfo) => {
   const wakeHud = () =>
     page.locator(".viewer-stage").dispatchEvent("pointermove");
   await expect(page.getByText("MATCH CLOCK")).toBeVisible();
+  await page.getByLabel("Render quality", { exact: true }).focus();
+  const focusedBeforeTab = await page.evaluate(
+    () => document.activeElement?.getAttribute("aria-label"),
+  );
+  await page.keyboard.down("Tab");
+  await expect(page.getByLabel("Match scoreboard")).toBeVisible();
+  await expect(page.getByText("50 W-N-L").first()).toBeVisible();
+  expect(
+    await page.evaluate(
+      () => document.activeElement?.getAttribute("aria-label"),
+    ),
+  ).toBe(focusedBeforeTab);
+  await page.keyboard.up("Tab");
+  await expect(page.getByLabel("Match scoreboard")).toBeHidden();
   await expect(
     page.getByRole("button", { name: "Play", exact: true }),
   ).toBeVisible();
@@ -218,9 +232,7 @@ test("loads and controls a real replay", async ({ page }, testInfo) => {
   await page.getByRole("button", { name: "Boost" }).click();
   await expect(page.getByText("BOOST & PAD PATHING")).toBeVisible();
   await page.getByRole("button", { name: "Positioning" }).click();
-  await expect(page.getByRole("heading", {
-    name: "Heatmaps, movement & spacing",
-  })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Positioning" })).toBeVisible();
   await expect(
     page.getByLabel("Synchronized 2D tactical map"),
   ).toBeVisible();
@@ -239,13 +251,10 @@ test("loads and controls a real replay", async ({ page }, testInfo) => {
     path: testInfo.outputPath("tactical-map.png"),
   });
   await page.getByRole("button", { name: "Decisions" }).click();
-  await expect(page.getByText("COACH LAB")).toBeVisible();
+  await expect(page.getByRole("button", { name: "Fifties" })).toBeVisible();
   await page.getByRole("button", { name: "Kickoffs" }).click();
   await page.getByRole("button", { name: "Review", exact: true }).click();
-  await expect(page.getByRole("heading", {
-    name: "Evidence before conclusions",
-  })).toBeVisible();
-  await expect(page.getByText(/POST-MATCH REPORT/)).toBeVisible();
+  await expect(page.locator(".post-match-report")).toBeVisible();
   await expect(page.getByLabel(/Post-match heatmap/)).toBeVisible();
   await expect(page.getByText("FILE CONTACTS")).toBeVisible();
   await expect(page.getByText("ROTATIONAL ROLES")).toBeVisible();
@@ -452,6 +461,24 @@ test("loads and controls a real replay", async ({ page }, testInfo) => {
   await expect(page.getByLabel("Camera mode")).toHaveValue("follow");
   await expect(page.locator(".followed-boost-hud:not([hidden])")).toBeVisible();
   await expect(page.locator(".followed-boost-hud")).toContainText("BOOST");
+  const boostGap = async () =>
+    page.evaluate(() => {
+      const viewport = document
+        .querySelector(".three-viewport")!
+        .getBoundingClientRect();
+      const hud = document
+        .querySelector(".followed-boost-hud")!
+        .getBoundingClientRect();
+      return Math.round(viewport.right - hud.right);
+    });
+  expect(await boostGap()).toBeGreaterThanOrEqual(8);
+  await page.getByRole("button", { name: "ANALYSIS" }).click();
+  await page.locator(".app-shell").evaluate((node) => {
+    (node as HTMLElement).style.setProperty("--right-panel-width", "700px");
+  });
+  expect(await boostGap()).toBeGreaterThanOrEqual(8);
+  expect(await boostGap()).toBeLessThanOrEqual(28);
+  await page.getByRole("button", { name: "Close sidebar" }).click();
   await expect(page.locator(".three-viewport")).toHaveAttribute(
     "data-recorded-camera-input",
     "active",

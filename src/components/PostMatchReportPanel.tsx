@@ -125,7 +125,6 @@ export const PostMatchReportPanel = memo(function PostMatchReportPanel({
     <div className="post-match-report">
       <section className="report-hero">
         <div>
-          <span>POST-MATCH REPORT · LOCAL ANALYSIS</span>
           <strong>{report.headline}</strong>
           <p>{report.summary}</p>
         </div>

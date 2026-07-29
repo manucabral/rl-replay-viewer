@@ -21,6 +21,7 @@ const UPDATE_INTERVAL: Record<LodLevel, number> = {
   low: 1000 / 8,
   extreme: 1000 / 6,
 };
+const BOOST_UPDATE_INTERVAL = 1000 / 20;
 
 const MAX_DISTANCE: Record<LodLevel, number> = {
   high: 7200,
@@ -40,6 +41,7 @@ export function createAdaptivePlayerOverlayPlugin(): AdaptivePlayerOverlayPlugin
   let followedValue: HTMLElement | null = null;
   let followedName: HTMLSpanElement | null = null;
   let lastUpdateAt = Number.NEGATIVE_INFINITY;
+  let lastBoostUpdateAt = Number.NEGATIVE_INFINITY;
   let enabled = true;
   const elements = new Map<string, PlayerElements>();
   const worldPosition = new Vector3();
@@ -63,6 +65,9 @@ export function createAdaptivePlayerOverlayPlugin(): AdaptivePlayerOverlayPlugin
     followedHud = document.createElement("div");
     followedHud.className = "followed-boost-hud";
     followedHud.hidden = true;
+    followedHud.setAttribute("role", "meter");
+    followedHud.setAttribute("aria-valuemin", "0");
+    followedHud.setAttribute("aria-valuemax", "100");
     const ring = document.createElement("div");
     ring.className = "followed-boost-hud__ring";
     followedValue = document.createElement("strong");
@@ -84,8 +89,11 @@ export function createAdaptivePlayerOverlayPlugin(): AdaptivePlayerOverlayPlugin
   const update = (context: PlayerRenderContext) => {
     if (!enabled) return;
     const now = performance.now();
-    if (now - lastUpdateAt < UPDATE_INTERVAL[level]) return;
-    lastUpdateAt = now;
+    const updateTags = now - lastUpdateAt >= UPDATE_INTERVAL[level];
+    const updateBoost = now - lastBoostUpdateAt >= BOOST_UPDATE_INTERVAL;
+    if (!updateTags && !updateBoost) return;
+    if (updateTags) lastUpdateAt = now;
+    if (updateBoost) lastBoostUpdateAt = now;
 
     const width = context.container.clientWidth || 1;
     const height = context.container.clientHeight || 1;
@@ -102,13 +110,18 @@ export function createAdaptivePlayerOverlayPlugin(): AdaptivePlayerOverlayPlugin
       if (car.id === followedId) {
         item.root.hidden = true;
         followedFound = true;
+        if (!updateBoost) continue;
         const boost = Math.round(Math.max(0, Math.min(100, car.boost)));
         if (followedHud && followedValue && followedName) {
           followedHud.hidden = false;
           followedHud.classList.toggle("is-orange", car.team === 1);
+          followedHud.classList.toggle("is-low", boost > 0 && boost <= 20);
+          followedHud.classList.toggle("is-empty", boost === 0);
           followedHud.style.setProperty("--boost-level", `${boost}%`);
           followedValue.textContent = String(boost);
           followedName.textContent = car.name;
+          followedHud.setAttribute("aria-valuenow", String(boost));
+          followedHud.setAttribute("aria-valuetext", `${boost} boost`);
           followedHud.setAttribute(
             "aria-label",
             `${car.name}, ${boost} de boost`,
@@ -117,6 +130,7 @@ export function createAdaptivePlayerOverlayPlugin(): AdaptivePlayerOverlayPlugin
         continue;
       }
 
+      if (!updateTags) continue;
       if (!car.visible || !car.object3d) {
         item.root.hidden = true;
         continue;
@@ -150,7 +164,7 @@ export function createAdaptivePlayerOverlayPlugin(): AdaptivePlayerOverlayPlugin
       )}px, 0) translate(-50%, -100%)`;
     }
 
-    if (!followedFound && followedHud) followedHud.hidden = true;
+    if (updateBoost && !followedFound && followedHud) followedHud.hidden = true;
   };
 
   return {
@@ -158,6 +172,7 @@ export function createAdaptivePlayerOverlayPlugin(): AdaptivePlayerOverlayPlugin
     setup,
     onStateChange(context) {
       lastUpdateAt = Number.NEGATIVE_INFINITY;
+      lastBoostUpdateAt = Number.NEGATIVE_INFINITY;
       if (
         context.state.cameraViewMode !== "follow" ||
         !context.state.attachedPlayerId
@@ -169,6 +184,7 @@ export function createAdaptivePlayerOverlayPlugin(): AdaptivePlayerOverlayPlugin
     setLevel(nextLevel) {
       level = nextLevel;
       lastUpdateAt = Number.NEGATIVE_INFINITY;
+      lastBoostUpdateAt = Number.NEGATIVE_INFINITY;
     },
     setEnabled(nextEnabled) {
       enabled = nextEnabled;

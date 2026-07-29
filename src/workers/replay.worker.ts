@@ -23,6 +23,8 @@ import {
 import { analyzeRotations } from "../lib/rotationAnalysis";
 import { computeBoostEfficiency } from "../lib/playerInsights";
 import { attachLivePlay } from "../lib/livePlay";
+import { analyzeCoaching } from "../lib/coachingAnalysis";
+import { analyzeCompetitiveReplay } from "../lib/competitiveAnalysis";
 
 type LoadMessage = {
   type: "load";
@@ -104,10 +106,21 @@ workerScope.onmessage = async (event: MessageEvent<LoadMessage>) => {
       nativeContactMarkers(raw, binaryMotion.descriptor.rawStartTime),
     );
     const tacticalAnalysis = analyzeReplayTactics(analysisDataset, contacts);
+    const competitiveAnalysis = analyzeCompetitiveReplay(
+      analysisDataset,
+      tacticalAnalysis,
+      normalizedReplay,
+    );
     const rotationAnalysis = analyzeRotations(
       analysisDataset,
       tacticalAnalysis.attackDirection,
       tacticalAnalysis,
+    );
+    const coachingAnalysis = analyzeCoaching(
+      analysisDataset,
+      tacticalAnalysis,
+      rotationAnalysis,
+      normalizedReplay.timelineEvents,
     );
     const analysisStats = deriveReplayStats(normalizedReplay, raw.meta);
     const postMatchReport = buildPostMatchReport(
@@ -151,8 +164,10 @@ workerScope.onmessage = async (event: MessageEvent<LoadMessage>) => {
       ...normalizedReplay,
       analysisStats,
       tacticalAnalysis,
+      competitiveAnalysis,
       postMatchReport,
       rotationAnalysis,
+      coachingAnalysis,
       boostEfficiency,
       analysisLiveIntervals: analysisDataset.liveIntervals,
       analysisLiveDuration: analysisDataset.liveDuration,

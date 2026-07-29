@@ -10,6 +10,7 @@ import type {
   TacticalAnalysis,
   TacticalEvent,
 } from "./tacticalAnalysis";
+import type { FiftyEvent } from "./fiftyAnalysis";
 
 export type CoachingSeverity = "positive" | "review" | "critical";
 
@@ -105,8 +106,9 @@ export interface CoachCallout {
 }
 
 export interface CoachingAnalysis {
-  version: 1;
+  version: 2;
   challenges: ChallengeReview[];
+  fifties: FiftyEvent[];
   recoveries: RecoveryReview[];
   kickoffs: KickoffReview[];
   possession: [TeamPossessionReview, TeamPossessionReview];
@@ -187,6 +189,37 @@ function challengeReviews(
   rotations: RotationAnalysis,
 ): ChallengeReview[] {
   const tracks = new Map(dataset.players.map((track) => [track.id, track]));
+  if (tactical.fifties.length) {
+    return tactical.fifties.map((fifty) => {
+      const track = tracks.get(fifty.playerId);
+      const sample = track ? trackSample(track, fifty.time) : null;
+      const speedKph = (sample?.speed ?? 0) * 0.036;
+      const contact = tactical.contacts.find(
+        (candidate) =>
+          candidate.playerId === fifty.playerId &&
+          Math.abs(candidate.time - fifty.time) <= 0.35,
+      );
+      return {
+        id: fifty.id,
+        time: fifty.time,
+        playerId: fifty.playerId,
+        playerName: fifty.playerName,
+        team: fifty.team,
+        role: roleAt(rotations, fifty.playerId, fifty.time),
+        approach: contact?.dodgeContact
+          ? "DODGE 50"
+          : fifty.boost < 15
+            ? "LOW-BOOST 50"
+            : speedKph >= 72
+              ? "FAST 50"
+              : "CONTROLLED 50",
+        result: fifty.result.toUpperCase() as ChallengeReview["result"],
+        speedKph,
+        boost: fifty.boost,
+        confidence: fifty.confidence,
+      };
+    });
+  }
   return tactical.events
     .filter((event) => event.kind === "challenge")
     .map((event) => {
@@ -638,20 +671,6 @@ function coachCallouts(
       });
     }
   }
-  if (!strengths.length) {
-    strengths.push({
-      tone: "positive",
-      title: "REPLAY BASELINE READY",
-      detail: "Reliable contacts, possession windows and movement tracks are available for review.",
-    });
-  }
-  if (!priorities.length) {
-    priorities.push({
-      tone: "review",
-      title: "REVIEW THE LONGEST POSSESSIONS",
-      detail: "Use the clips below to verify decision quality beyond the recorded outcome.",
-    });
-  }
   return {
     strengths: strengths.slice(0, 3),
     priorities: priorities.slice(0, 3),
@@ -690,8 +709,9 @@ export function analyzeCoaching(
     rotations,
   );
   return {
-    version: 1,
+    version: 2,
     challenges,
+    fifties: tactical.fifties,
     recoveries,
     kickoffs,
     possession,

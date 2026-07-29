@@ -4,7 +4,7 @@ import { replayCacheKey } from "./replayCache";
 describe("replay cache", () => {
   it("versions stable replay identities", () => {
     expect(replayCacheKey("match.replay:1024:42")).toBe(
-      "15:match.replay:1024:42",
+      "16:match.replay:1024:42",
     );
   });
 });

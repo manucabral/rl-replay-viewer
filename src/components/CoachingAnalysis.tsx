@@ -1,13 +1,6 @@
-import { memo, useMemo, useState } from "react";
-import type { ReplayTimelineEvent } from "@rlrml/player";
-import type { ReplayAnalysisDataset } from "../lib/binaryMotion";
-import {
-  analyzeCoaching,
-  type CoachingAnalysis as CoachingDataset,
-} from "../lib/coachingAnalysis";
+import { memo, useState } from "react";
+import type { CoachingAnalysis as CoachingDataset } from "../lib/coachingAnalysis";
 import { formatDuration } from "../lib/replays";
-import type { RotationAnalysis } from "../lib/rotationAnalysis";
-import type { TacticalAnalysis } from "../lib/tacticalAnalysis";
 
 type CoachingView =
   | "overview"
@@ -18,20 +11,17 @@ type CoachingView =
   | "goals";
 
 interface CoachingAnalysisProps {
-  dataset: ReplayAnalysisDataset;
-  tactical: TacticalAnalysis;
-  rotations: RotationAnalysis;
-  timeline: ReplayTimelineEvent[];
+  analysis: CoachingDataset;
   onSeek: (time: number) => void;
 }
 
 const VIEWS: Array<{ value: CoachingView; label: string }> = [
   { value: "overview", label: "Overview" },
-  { value: "challenges", label: "Challenges" },
+  { value: "challenges", label: "Fifties" },
   { value: "recoveries", label: "Recoveries" },
   { value: "kickoffs", label: "Kickoffs" },
-  { value: "teamplay", label: "Possession & Passing" },
-  { value: "goals", label: "Goal Breakdown" },
+  { value: "teamplay", label: "Control" },
+  { value: "goals", label: "Goals" },
 ];
 
 function SeekTime({
@@ -73,7 +63,6 @@ function SummaryView({
     <div className="coach-overview">
       <div className="coach-callout-column">
         <header>
-          <span>WHAT HELD UP</span>
           <strong>STRENGTHS</strong>
         </header>
         {analysis.strengths.map((item) => (
@@ -88,7 +77,6 @@ function SummaryView({
       </div>
       <div className="coach-callout-column">
         <header>
-          <span>NEXT VOD PASS</span>
           <strong>PRIORITIES</strong>
         </header>
         {analysis.priorities.map((item) => (
@@ -106,8 +94,7 @@ function SummaryView({
       </div>
       <section className="coach-player-report">
         <header>
-          <span>PLAYER SNAPSHOT</span>
-          <strong>DECISION & RECOVERY REPORT</strong>
+          <strong>PLAYERS</strong>
         </header>
         <div className="coach-player-report__grid">
           {analysis.players.map((player) => (
@@ -122,7 +109,7 @@ function SummaryView({
                   <dd>{player.controlledSeconds.toFixed(1)}s</dd>
                 </div>
                 <div>
-                  <dt>CHALLENGES</dt>
+                  <dt>FIFTIES</dt>
                   <dd>
                     {player.challengesWon}/{player.challenges}
                   </dd>
@@ -178,7 +165,7 @@ function ChallengesView({
                 {challenge.approach} ·{" "}
                 {challenge.role
                   ? `${challenge.role.toUpperCase()} MAN`
-                  : "ROLE UNCONFIRMED"}
+                  : "REVIEW"}
               </span>
             </div>
             <dl>
@@ -199,7 +186,7 @@ function ChallengesView({
           </article>
         ))
       ) : (
-        <p className="coach-empty">No reliable challenge windows detected.</p>
+        <p className="coach-empty">No supported fifties.</p>
       )}
     </div>
   );
@@ -413,25 +400,12 @@ function GoalsView({
 }
 
 export const CoachingAnalysis = memo(function CoachingAnalysis({
-  dataset,
-  tactical,
-  rotations,
-  timeline,
+  analysis,
   onSeek,
 }: CoachingAnalysisProps) {
   const [view, setView] = useState<CoachingView>("overview");
-  const analysis = useMemo(
-    () => analyzeCoaching(dataset, tactical, rotations, timeline),
-    [dataset, rotations, tactical, timeline],
-  );
   return (
     <section className="coach-lab">
-      <header className="coach-lab__head">
-        <div>
-          <span>DECISION SUPPORT · ACTIVE PLAY</span>
-          <strong>COACH LAB</strong>
-        </div>
-      </header>
       <nav className="coach-lab__nav" aria-label="Coaching analysis section">
         {VIEWS.map((item) => (
           <button

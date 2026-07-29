@@ -22,7 +22,7 @@ describe("post-match report", () => {
       }],
     };
     const tactical: TacticalAnalysis = {
-      version: 4,
+      version: 5,
       events: [{
         id: "double",
         time: 4,
@@ -39,6 +39,19 @@ describe("post-match report", () => {
         position: { x: 0, z: 0 },
       }],
       contacts: [],
+      fifties: [],
+      fiftySummary: [
+        {
+          team: 0, total: 0, won: 0, neutral: 0, lost: 0,
+          openPlayTotal: 0, openPlayWon: 0, kickoffTotal: 0,
+          kickoffWon: 0, followUps: 0, dangerousLosses: 0, winPercent: 0,
+        },
+        {
+          team: 1, total: 0, won: 0, neutral: 0, lost: 0,
+          openPlayTotal: 0, openPlayWon: 0, kickoffTotal: 0,
+          kickoffWon: 0, followUps: 0, dangerousLosses: 0, winPercent: 0,
+        },
+      ],
       plays: [],
       possessionSegments: [],
       possession: {
@@ -97,7 +110,7 @@ describe("post-match report", () => {
     expect(report.players[0].nativeScore).toBe(321);
     expect(report.players[0].recommendations.length).toBeGreaterThan(0);
     expect(report.moments.some((moment) => moment.label === "Goal")).toBe(true);
-    expect(report.version).toBe(3);
+    expect(report.version).toBe(4);
     expect(report.teamComparison.verdict).toBe("INSUFFICIENT EVIDENCE");
     expect(report.players[0].metrics.contacts).toBe(0);
 

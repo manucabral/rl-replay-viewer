@@ -576,6 +576,11 @@ export function App() {
   useEffect(() => {
     if (!session) return;
     const onKeyDown = (event: KeyboardEvent) => {
+      if (event.code === "Tab") {
+        event.preventDefault();
+        if (!event.repeat) setScoreboardOpen(true);
+        return;
+      }
       const target = event.target as HTMLElement | null;
       if (
         target?.tagName === "INPUT" ||
@@ -585,13 +590,7 @@ export function App() {
       ) {
         return;
       }
-      if (event.code === "Tab") {
-        // Deliberately no preventDefault — the scoreboard is just a
-        // cosmetic overlay, and hijacking Tab here would break keyboard
-        // focus navigation across the rest of the UI (analysis tabs,
-        // playback controls, etc).
-        setScoreboardOpen(true);
-      } else if (event.code === "Escape") {
+      if (event.code === "Escape") {
         if (document.fullscreenElement) return;
         event.preventDefault();
         if (drawingActive) {
@@ -634,16 +633,24 @@ export function App() {
       }
     };
     const onKeyUp = (event: KeyboardEvent) => {
-      if (event.code === "Tab") setScoreboardOpen(false);
+      if (event.code === "Tab") {
+        event.preventDefault();
+        setScoreboardOpen(false);
+      }
     };
     const onBlur = () => setScoreboardOpen(false);
+    const onVisibilityChange = () => {
+      if (document.hidden) setScoreboardOpen(false);
+    };
     window.addEventListener("keydown", onKeyDown);
     window.addEventListener("keyup", onKeyUp);
     window.addEventListener("blur", onBlur);
+    document.addEventListener("visibilitychange", onVisibilityChange);
     return () => {
       window.removeEventListener("keydown", onKeyDown);
       window.removeEventListener("keyup", onKeyUp);
       window.removeEventListener("blur", onBlur);
+      document.removeEventListener("visibilitychange", onVisibilityChange);
     };
   }, [
     ballCam,
@@ -770,7 +777,7 @@ export function App() {
         <section
           className={`viewer-stage${dragging ? " is-dragging" : ""}${
             analysisOpen ? " is-analysis-open" : ""
-          }`}
+          }${scoreboardOpen ? " is-scoreboard-open" : ""}`}
           ref={stageRef}
           aria-label="Replay 3D viewer"
         >
@@ -808,8 +815,21 @@ export function App() {
               {scoreboardOpen ? (
                 <TabScoreboard
                   replay={session.replay}
+                  player={session.player}
+                  tactical={session.tactical}
                   currentTime={session.snapshot.currentTime}
                 />
+              ) : null}
+              {cameraMode === "free" ? (
+                <div
+                  className="camera-readout"
+                  aria-label="Free camera controls"
+                >
+                  <div>
+                    <small>FREE CAMERA</small>
+                    <strong>WASD · CTRL ↑ · SHIFT ↓ · LMB LOOK</strong>
+                  </div>
+                </div>
               ) : null}
               {directorEnabled ? (
                 <div

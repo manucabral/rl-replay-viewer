@@ -46,6 +46,10 @@ export interface PlayerReportMetrics {
   dodgeContacts: number;
   controlledSeconds: number;
   challengesWon: number;
+  fifties: number;
+  fiftiesWon: number;
+  fiftiesNeutral: number;
+  fiftiesLost: number;
   passes: number;
   centers: number;
   averageSpeedKph: number;
@@ -105,7 +109,7 @@ export interface PostMatchMoment {
 }
 
 export interface PostMatchReport {
-  version: 3;
+  version: 4;
   headline: string;
   summary: string;
   dataQuality: {
@@ -123,7 +127,7 @@ export interface PostMatchReport {
 }
 
 export const EMPTY_POST_MATCH_REPORT: PostMatchReport = {
-  version: 3,
+  version: 4,
   headline: "Informe no disponible",
   summary: "No hay suficientes datos para generar conclusiones.",
   dataQuality: {
@@ -316,6 +320,12 @@ function playerReport(
   const recoveries = countEvents(tactical.events, stats.id, "turnover");
   const passes = countEvents(tactical.events, stats.id, "pass");
   const challenges = countEvents(tactical.events, stats.id, "challenge");
+  const playerFifties = tactical.fifties.filter(
+    (fifty) => fifty.playerId === stats.id,
+  );
+  const fiftiesWon = playerFifties.filter(
+    (fifty) => fifty.result === "won",
+  ).length;
   const centers = countEvents(tactical.events, stats.id, "center");
   const losses = tactical.events.filter(
     (event) =>
@@ -357,11 +367,24 @@ function playerReport(
         firstEvent(tactical.events, stats.id, "pass")?.time,
     });
   }
-  if (challenges > 1) {
+  if (playerFifties.length > 1) {
     strengths.push({
-      label: "Challenge presence",
-      detail: `${challenges} relevant challenges`,
+      label: "Fifties",
+      detail: `${fiftiesWon}-${playerFifties.filter((fifty) => fifty.result === "neutral").length}-${playerFifties.filter((fifty) => fifty.result === "lost").length} W-N-L`,
       tone: "positive",
+    });
+  }
+  const dangerousFifty = playerFifties.find(
+    (fifty) => fifty.dangerConceded,
+  );
+  if (dangerousFifty) {
+    errors.push({
+      label: "Last-man fifty",
+      detail: dangerousFifty.lastMan
+        ? "Loss created immediate danger as last man"
+        : "Loss sent the ball into the defensive third",
+      tone: "warning",
+      time: dangerousFifty.time,
     });
   }
   if (losses > 0) {
@@ -434,9 +457,11 @@ function playerReport(
       "Look for a second passing option before a low-probability shot.",
     );
   }
-  if (!recommendations.length) {
+  if (dangerousFifty) {
     recommendations.push(
-      "Review the highlighted plays and repeat the most stable positioning pattern.",
+      dangerousFifty.lastMan
+        ? "Neutralize or force wide instead of trying to win the last-man fifty."
+        : "Delay the challenge until support can secure the follow-up.",
     );
   }
   const spatial = playerSpatialMetrics(stats.id, team, dataset, tactical);
@@ -463,7 +488,15 @@ function playerReport(
       contacts: contacts.length,
       dodgeContacts: contacts.filter((contact) => contact.dodgeContact).length,
       controlledSeconds,
-      challengesWon: challenges,
+      challengesWon: fiftiesWon || challenges,
+      fifties: playerFifties.length,
+      fiftiesWon,
+      fiftiesNeutral: playerFifties.filter(
+        (fifty) => fifty.result === "neutral",
+      ).length,
+      fiftiesLost: playerFifties.filter(
+        (fifty) => fifty.result === "lost",
+      ).length,
       passes,
       centers,
       averageSpeedKph: insight?.averageSpeedKph ?? metrics.averageSpeedKph,
@@ -537,14 +570,20 @@ export function buildTeamComparison(
     ),
   ) as [number, number];
   const production = shareScores(...productionRaw);
-  const challengeRaw = ([0, 1] as const).map(
-    (team) =>
-      tactical.events.filter(
-        (event) =>
-          event.kind === "challenge" &&
-          event.team === team &&
-          event.evidence !== "review_candidate",
-      ).length,
+  const fiftySummary = tactical.fiftySummary ?? [
+    {
+      team: 0, total: 0, won: 0, neutral: 0, lost: 0,
+      openPlayTotal: 0, openPlayWon: 0, kickoffTotal: 0,
+      kickoffWon: 0, followUps: 0, dangerousLosses: 0, winPercent: 0,
+    },
+    {
+      team: 1, total: 0, won: 0, neutral: 0, lost: 0,
+      openPlayTotal: 0, openPlayWon: 0, kickoffTotal: 0,
+      kickoffWon: 0, followUps: 0, dangerousLosses: 0, winPercent: 0,
+    },
+  ];
+  const challengeRaw = fiftySummary.map(
+    (summary) => summary.won + summary.neutral * 0.5,
   ) as [number, number];
   const challenges = shareScores(...challengeRaw);
   const territoryRaw = teamStats.map((players) => {
@@ -586,7 +625,7 @@ export function buildTeamComparison(
     comparisonCategory("production", "Offensive production", 20, ...production, `${productionRaw[0].toFixed(1)} vs ${productionRaw[1].toFixed(1)} weighted output`),
     comparisonCategory("control", "Control", 15, tactical.possession.bluePercent, tactical.possession.orangePercent, `${tactical.possession.blueSeconds.toFixed(1)}s vs ${tactical.possession.orangeSeconds.toFixed(1)}s controlled`),
     comparisonCategory("territory", "Territory & pressure", 10, ...territory, `${territoryRaw[0].toFixed(0)}% vs ${territoryRaw[1].toFixed(0)}% average attacking-third occupation`),
-    comparisonCategory("challenges", "Challenges", 10, ...challenges, `${challengeRaw[0]} vs ${challengeRaw[1]} supported challenge wins`),
+    comparisonCategory("challenges", "Fifties", 10, ...challenges, `${fiftySummary[0].won}-${fiftySummary[0].neutral}-${fiftySummary[0].lost} vs ${fiftySummary[1].won}-${fiftySummary[1].neutral}-${fiftySummary[1].lost} W-N-L`),
     comparisonCategory("rotation", "Rotation & recoveries", 10, ...recovery, `${recoveryRaw[0]} vs ${recoveryRaw[1]} recoveries of possession`),
     comparisonCategory("boost", "Boost economy", 5, ...boost, `${boostRaw[0].toFixed(0)}% vs ${boostRaw[1].toFixed(0)}% pickup efficiency`),
   ];
@@ -715,6 +754,25 @@ export function buildPostMatchReport(
     });
   }
   moments.push(...derivedMoments.slice(0, 5));
+  moments.push(
+    ...tactical.fifties
+      .filter(
+        (fifty) =>
+          fifty.dangerConceded ||
+          (fifty.result === "won" && fifty.followUpSecured),
+      )
+      .slice(0, 3)
+      .map((fifty) => ({
+        id: fifty.id,
+        time: fifty.time,
+        team: fifty.team,
+        label: fifty.dangerConceded ? "Fifty lost" : "Fifty won",
+        detail: `${fifty.playerName} · ${fifty.context}${fifty.lastMan ? " · last man" : ""}`,
+        tone: fifty.dangerConceded
+          ? ("warning" as const)
+          : ("positive" as const),
+      })),
+  );
   moments.sort((left, right) => left.time - right.time);
   const supportedActions = tactical.events.filter(
     (event) => event.evidence !== "review_candidate",
@@ -733,15 +791,15 @@ export function buildPostMatchReport(
   const winner =
     score[0] === score[1] ? null : score[0] > score[1] ? "blue" : "orange";
   return {
-    version: 3,
+    version: 4,
     headline:
       winner === null
         ? `Even match · ${score[0]}–${score[1]}`
         : `${winner === "blue" ? "Blue" : "Orange"} win · ${score[0]}–${score[1]}`,
     summary:
-      supportedActions > 0
-        ? `${supportedActions} supported tactical actions and ${tactical.plays.length} review sequences analyzed locally.`
-        : "The replay has no tactical actions with sufficient evidence.",
+      supportedActions || tactical.fifties.length
+        ? `${supportedActions} supported actions · ${tactical.fifties.length} fifties`
+        : "Insufficient evidence",
     dataQuality: {
       nativePercent: 100,
       exactContactPercent: totalContacts

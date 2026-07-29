@@ -3,6 +3,12 @@ import type {
   ReplayAnalysisTrack,
 } from "./binaryMotion";
 import type { ReplayContact } from "./contactAnalysis";
+import {
+  analyzeFifties,
+  summarizeFifties,
+  type FiftyEvent,
+  type FiftyTeamSummary,
+} from "./fiftyAnalysis";
 import { isReplayTimeLive } from "./livePlay";
 
 export type TacticalEventKind =
@@ -72,9 +78,11 @@ export interface TacticalHeatmaps {
 }
 
 export interface TacticalAnalysis {
-  version: 4;
+  version: 5;
   events: TacticalEvent[];
   contacts: ReplayContact[];
+  fifties: FiftyEvent[];
+  fiftySummary: [FiftyTeamSummary, FiftyTeamSummary];
   plays: TacticalPlay[];
   possessionSegments: PossessionSegment[];
   possession: {
@@ -99,9 +107,11 @@ const POSSESSION_DISTANCE = 480;
 const POSSESSION_CONFIRM_SECONDS = 0.3;
 
 export const EMPTY_TACTICAL_ANALYSIS: TacticalAnalysis = {
-  version: 4,
+  version: 5,
   events: [],
   contacts: [],
+  fifties: [],
+  fiftySummary: [summarizeFifties([], 0), summarizeFifties([], 1)],
   plays: [],
   possessionSegments: [],
   possession: {
@@ -670,10 +680,20 @@ export function analyzeReplayTactics(
     players[id] = grid;
     playerMaxima[id] = maximum(grid);
   }
+  const attackDirection = {
+    blue: directions[0],
+    orange: directions[1],
+  } as const;
+  const fifties = analyzeFifties(dataset, contacts, attackDirection);
   return {
-    version: 4,
+    version: 5,
     events,
     contacts,
+    fifties,
+    fiftySummary: [
+      summarizeFifties(fifties, 0),
+      summarizeFifties(fifties, 1),
+    ],
     plays,
     possessionSegments,
     possession: {
@@ -686,10 +706,7 @@ export function analyzeReplayTactics(
       neutralPercent,
       controlCoveragePercent,
     },
-    attackDirection: {
-      blue: directions[0],
-      orange: directions[1],
-    },
+    attackDirection,
     heatmaps: {
       columns: GRID_COLUMNS,
       rows: GRID_ROWS,

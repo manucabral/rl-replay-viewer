@@ -74,7 +74,7 @@ describe("coaching analysis", () => {
       ],
     };
     const tactical: TacticalAnalysis = {
-      version: 4,
+      version: 5,
       events: [
         {
           id: "challenge",
@@ -115,6 +115,19 @@ describe("coaching analysis", () => {
           attributionDistance: 10,
           confidence: 1,
           source: "native-attributed",
+        },
+      ],
+      fifties: [],
+      fiftySummary: [
+        {
+          team: 0, total: 0, won: 0, neutral: 0, lost: 0,
+          openPlayTotal: 0, openPlayWon: 0, kickoffTotal: 0,
+          kickoffWon: 0, followUps: 0, dangerousLosses: 0, winPercent: 0,
+        },
+        {
+          team: 1, total: 0, won: 0, neutral: 0, lost: 0,
+          openPlayTotal: 0, openPlayWon: 0, kickoffTotal: 0,
+          kickoffWon: 0, followUps: 0, dangerousLosses: 0, winPercent: 0,
         },
       ],
       plays: [],
