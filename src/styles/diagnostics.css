@@ -1,0 +1,267 @@
+/* Follow boost is anchored to the render viewport. Sidebars are sibling grid
+   tracks, so their width must never be folded into this offset. */
+.followed-boost-hud {
+  --boost-hud-color: #ffd43b;
+  right: 18px;
+  bottom: 116px;
+  min-width: 148px;
+  gap: 10px;
+  padding: 8px 11px 8px 8px;
+  border: 1px solid rgba(255, 212, 59, 0.58);
+  border-right: 3px solid #38bdf8;
+  background: rgba(2, 6, 9, 0.94);
+  box-shadow:
+    0 12px 30px rgba(0, 0, 0, 0.58),
+    inset 0 0 0 1px rgba(255, 255, 255, 0.035);
+  transition:
+    opacity 120ms ease,
+    border-color 120ms ease;
+}
+
+.followed-boost-hud.is-orange {
+  border-right-color: #ff8a2a;
+  background: rgba(2, 6, 9, 0.94);
+}
+
+.followed-boost-hud.is-low {
+  --boost-hud-color: #ff9f1c;
+  border-color: rgba(255, 159, 28, 0.8);
+}
+
+.followed-boost-hud.is-empty {
+  --boost-hud-color: #ff5d58;
+  border-color: rgba(255, 93, 88, 0.9);
+}
+
+.followed-boost-hud__ring,
+.is-orange .followed-boost-hud__ring {
+  width: 64px;
+  height: 64px;
+  flex-basis: 64px;
+  background:
+    radial-gradient(circle, #050b0f 55%, transparent 57%),
+    conic-gradient(
+      from 180deg,
+      var(--boost-hud-color) var(--boost-level),
+      rgba(255, 255, 255, 0.11) 0
+    );
+  box-shadow:
+    inset 0 0 18px color-mix(in srgb, var(--boost-hud-color) 22%, transparent),
+    0 0 14px color-mix(in srgb, var(--boost-hud-color) 18%, transparent);
+}
+
+.followed-boost-hud__ring strong {
+  color: #fff;
+  font-size: 1.4rem;
+  font-weight: 780;
+  text-shadow: 0 1px 5px #000;
+}
+
+.followed-boost-hud small {
+  color: #91a2aa;
+  font-size: 0.43rem;
+}
+
+.followed-boost-hud span {
+  max-width: 110px;
+  color: #f0f7f9;
+  font-size: 0.58rem;
+}
+
+.viewer-stage.is-scoreboard-open .followed-boost-hud {
+  display: none;
+}
+
+@media (max-width: 700px) {
+  .followed-boost-hud {
+    right: 8px;
+    bottom: 100px;
+    min-width: 0;
+    padding: 6px;
+  }
+
+  .followed-boost-hud__ring,
+  .is-orange .followed-boost-hud__ring {
+    width: 54px;
+    height: 54px;
+    flex-basis: 54px;
+  }
+
+  .followed-boost-hud > div:last-child {
+    display: none;
+  }
+}
+
+/* Lightweight live renderer diagnostics. The collapsed state stays out of the
+   replay HUD; values update only when the performance controller publishes. */
+.performance-diagnostics {
+  position: absolute;
+  top: 66px;
+  right: 14px;
+  z-index: 12;
+  color: #aebdc4;
+  font-family: var(--display);
+}
+
+.performance-diagnostics > button {
+  display: flex;
+  min-width: 112px;
+  height: 30px;
+  align-items: center;
+  gap: 8px;
+  padding: 0 9px;
+  border: 1px solid rgba(122, 145, 157, 0.23);
+  background: rgba(4, 8, 11, 0.86);
+  color: inherit;
+  cursor: pointer;
+}
+
+.performance-diagnostics > button span {
+  color: #657780;
+  font-size: .62rem;
+  letter-spacing: .1em;
+}
+
+.performance-diagnostics > button strong {
+  margin-left: auto;
+  font-size: .7rem;
+  font-variant-numeric: tabular-nums;
+}
+
+.performance-diagnostics > button i {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--lime);
+  box-shadow: 0 0 7px rgba(198, 255, 63, .55);
+}
+
+.performance-diagnostics > button i.is-constrained {
+  background: #ffb34d;
+  box-shadow: 0 0 7px rgba(255, 179, 77, .55);
+}
+
+.performance-diagnostics > button i.is-critical {
+  background: var(--danger);
+  box-shadow: 0 0 7px rgba(255, 70, 93, .6);
+}
+
+.performance-diagnostics > div {
+  width: 286px;
+  padding: 10px 11px;
+  border: 1px solid rgba(122, 145, 157, 0.23);
+  border-top: 0;
+  background: rgba(4, 8, 11, .94);
+  backdrop-filter: blur(10px);
+}
+
+.performance-diagnostics dl {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  gap: 5px 14px;
+  margin: 0;
+  font-size: .66rem;
+  font-variant-numeric: tabular-nums;
+}
+
+.performance-diagnostics dt {
+  color: #657780;
+}
+
+.performance-diagnostics dd {
+  margin: 0;
+  color: #d7e3e7;
+  text-align: right;
+}
+
+.performance-diagnostics small {
+  display: block;
+  overflow: hidden;
+  margin-top: 9px;
+  color: #596970;
+  font-size: .58rem;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+@media (max-width: 720px) {
+  .performance-diagnostics {
+    top: 58px;
+    right: 8px;
+  }
+
+  .performance-diagnostics > div {
+    width: min(270px, calc(100vw - 20px));
+  }
+}
+
+/* Compact transport: keep the scrubber prominent without covering the replay. */
+.playback-console {
+  padding: 6px 8px;
+}
+
+.timeline-row {
+  grid-template-columns: 104px minmax(0, 1fr);
+  gap: 8px;
+}
+
+.timeline-time {
+  display: flex;
+  min-width: 0;
+  align-items: center;
+  gap: 4px;
+  font-variant-numeric: tabular-nums;
+}
+
+.timeline-time b {
+  font-size: .76rem;
+}
+
+.timeline-time > span,
+.timeline-time i {
+  font-size: .64rem;
+}
+
+.timeline-shell {
+  height: 18px;
+}
+
+.timeline-shell input {
+  top: 6px;
+  height: 4px;
+}
+
+.timeline-shell input::-webkit-slider-thumb {
+  width: 12px;
+  height: 12px;
+}
+
+.timeline-shell input::-moz-range-thumb {
+  width: 10px;
+  height: 10px;
+}
+
+.control-row {
+  margin-top: 2px;
+  padding-top: 5px;
+}
+
+.transport-controls .play-button {
+  width: 32px;
+  min-width: 32px;
+  height: 30px;
+  padding: 0;
+}
+
+.transport-controls .play-button span {
+  display: none;
+}
+
+.timeline-event-nav button,
+.speed-controls button,
+.draw-button,
+.director-button,
+.camera-controls select,
+.fullscreen-button {
+  min-height: 30px;
+}

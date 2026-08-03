@@ -11,10 +11,11 @@ import type {
   PlayerRenderContext,
 } from "@rlrml/player";
 import { parsePskxStaticMesh } from "./pskxStaticMesh";
+import { invalidateReplayRender } from "./renderInvalidation";
 
 const FIELD_ROOT = "models/stadium/mannfield/";
 const OVERLAPPING_STOCK_FIELD_DETAIL =
-  /^(?:Détail_Metal|Field_Mid_A)/i;
+  /^(?:Détail_Metal|Field_Mid_A|Terrain_Field(?:$|_))/i;
 
 function resolveAssetUrl(
   path: string,
@@ -33,6 +34,7 @@ export function createRocketLeagueFieldPlugin(): PlayerPlugin {
   let field: Mesh | null = null;
   let texture: Texture | null = null;
   let disposed = false;
+  let replacementReady = false;
   let scannedArenaMeshCount = -1;
   const hiddenStockDetails: Array<{ mesh: Mesh; visible: boolean }> = [];
   let hiddenStockDetailMeshes = new WeakSet<Mesh>();
@@ -40,6 +42,7 @@ export function createRocketLeagueFieldPlugin(): PlayerPlugin {
   const hideStockDetails = (
     context: PlayerPluginContext | PlayerRenderContext,
   ) => {
+    if (!replacementReady) return;
     const meshes = context.player.arenaManager.arenaMeshes as Mesh[];
     if (meshes.length === scannedArenaMeshCount) return;
     scannedArenaMeshCount = meshes.length;
@@ -63,13 +66,10 @@ export function createRocketLeagueFieldPlugin(): PlayerPlugin {
     id: "rocket-league-field",
     setup(context: PlayerPluginContext) {
       disposed = false;
+      replacementReady = false;
       scannedArenaMeshCount = -1;
       hiddenStockDetails.length = 0;
       hiddenStockDetailMeshes = new WeakSet<Mesh>();
-      // The bundled generic arena includes raised dark metal arrows across the
-      // turf. They overlap boost-pad locations and read as black pads once the
-      // Mannfield surface is fused in, so remove only those cosmetic pieces.
-      hideStockDetails(context);
       const meshUrl = resolveAssetUrl(
         `${FIELD_ROOT}Grass_Base.pskx`,
         context.options.assetBase,
@@ -97,10 +97,6 @@ export function createRocketLeagueFieldPlugin(): PlayerPlugin {
           texture = loadedTexture;
           texture.name = "rocket-league-mannfield-field-pattern";
           texture.colorSpace = SRGBColorSpace;
-          texture.anisotropy = Math.min(
-            8,
-            context.renderer.capabilities.getMaxAnisotropy(),
-          );
 
           const materials = Array.from(
             { length: parsed.materialCount },
@@ -125,12 +121,17 @@ export function createRocketLeagueFieldPlugin(): PlayerPlugin {
           context.scene.add(field);
           const arenaMeshes = context.player.arenaManager.arenaMeshes as Mesh[];
           arenaMeshes.push(field);
+          replacementReady = true;
+          hideStockDetails(context);
           context.container.dataset.stadiumFieldSource =
             "rocket-league-mannfield-static";
+          invalidateReplayRender(context.container);
         })
         .catch((error: unknown) => {
+          if (disposed) return;
           context.container.dataset.stadiumFieldSource = "fallback";
           console.warn("[RocketLeagueField] Original field unavailable.", error);
+          invalidateReplayRender(context.container);
         });
     },
     beforeRender(context: PlayerRenderContext) {
@@ -138,6 +139,7 @@ export function createRocketLeagueFieldPlugin(): PlayerPlugin {
     },
     teardown(context: PlayerPluginContext) {
       disposed = true;
+      replacementReady = false;
       if (field) {
         context.scene.remove(field);
         const arenaMeshes = context.player.arenaManager.arenaMeshes as Mesh[];

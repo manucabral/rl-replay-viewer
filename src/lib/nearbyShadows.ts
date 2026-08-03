@@ -9,13 +9,42 @@ import type {
   PlayerPluginContext,
   PlayerRenderContext,
 } from "@rlrml/player";
+import type { LodLevel } from "./automaticLod";
 
 export interface NearbyShadowsPlugin extends PlayerPlugin {
   setEnabled: (enabled: boolean) => void;
+  setLevel: (level: LodLevel) => void;
+  setGpuFrameTime: (gpuMs: number | null, targetFps: number) => void;
 }
 
-const SHADOW_DISTANCE = 3000;
-const UPDATE_INTERVAL_MS = 220;
+export type ShadowGpuTier = "normal" | "reduced" | "minimal";
+
+export function shadowGpuTierForFrame(
+  gpuMs: number | null,
+  targetFps: number,
+  previous: ShadowGpuTier = "normal",
+): ShadowGpuTier {
+  if (gpuMs === null || gpuMs <= 0) return previous;
+  const pressure = gpuMs / (1000 / Math.max(1, targetFps));
+  if (previous === "minimal") {
+    return pressure <= 0.5 ? "reduced" : "minimal";
+  }
+  if (previous === "reduced") {
+    if (pressure >= 0.85) return "minimal";
+    return pressure <= 0.48 ? "normal" : "reduced";
+  }
+  if (pressure >= 0.9) return "minimal";
+  if (pressure >= 0.65) return "reduced";
+  return "normal";
+}
+
+export function shadowBudgetForLod(level: LodLevel) {
+  return level === "high"
+    ? { mapSize: 2048, distance: 3400, intervalMs: 140 }
+    : level === "medium"
+      ? { mapSize: 1024, distance: 2800, intervalMs: 240 }
+      : { mapSize: 512, distance: 2100, intervalMs: 360 };
+}
 
 function setObjectShadow(
   object: Object3D | null,
@@ -39,8 +68,17 @@ function setObjectShadow(
 export function createNearbyShadowsPlugin(): NearbyShadowsPlugin {
   let enabled = false;
   let configured = false;
+  let configuredLevel: LodLevel | null = null;
+  let level: LodLevel = "high";
+  let gpuTier: ShadowGpuTier = "normal";
   let lastUpdateAt = Number.NEGATIVE_INFINITY;
   const states = new WeakMap<Object3D, boolean>();
+
+  const effectiveLevel = (): LodLevel => {
+    if (gpuTier === "minimal") return "low";
+    if (gpuTier === "reduced" && level === "high") return "medium";
+    return level;
+  };
 
   const configureScene = (context: PlayerPluginContext) => {
     // This shadow map only ever runs when the user explicitly forces
@@ -53,7 +91,12 @@ export function createNearbyShadowsPlugin(): NearbyShadowsPlugin {
     for (const object of context.scene.children) {
       if (!(object instanceof DirectionalLight)) continue;
       object.castShadow = true;
-      object.shadow.mapSize.set(2048, 2048);
+      const budget = shadowBudgetForLod(effectiveLevel());
+      if (object.shadow.mapSize.width !== budget.mapSize) {
+        object.shadow.map?.dispose();
+        object.shadow.map = null;
+      }
+      object.shadow.mapSize.set(budget.mapSize, budget.mapSize);
       object.shadow.camera.left = -5200;
       object.shadow.camera.right = 5200;
       object.shadow.camera.top = 6200;
@@ -70,13 +113,16 @@ export function createNearbyShadowsPlugin(): NearbyShadowsPlugin {
       mesh.receiveShadow = true;
     }
     configured = true;
+    configuredLevel = effectiveLevel();
   };
 
   const update = (context: PlayerRenderContext) => {
     if (!enabled) return;
-    if (!configured) configureScene(context);
+    const shadowLevel = effectiveLevel();
+    if (!configured || configuredLevel !== shadowLevel) configureScene(context);
     const now = performance.now();
-    if (now - lastUpdateAt < UPDATE_INTERVAL_MS) return;
+    const budget = shadowBudgetForLod(shadowLevel);
+    if (now - lastUpdateAt < budget.intervalMs) return;
     lastUpdateAt = now;
     const camera = context.camera.position;
     for (const car of context.cars) {
@@ -84,7 +130,7 @@ export function createNearbyShadowsPlugin(): NearbyShadowsPlugin {
       setObjectShadow(
         object,
         Boolean(object?.visible) &&
-          object!.position.distanceTo(camera) <= SHADOW_DISTANCE,
+          object!.position.distanceTo(camera) <= budget.distance,
         states,
       );
     }
@@ -92,10 +138,11 @@ export function createNearbyShadowsPlugin(): NearbyShadowsPlugin {
     setObjectShadow(
       ball,
       Boolean(ball?.visible) &&
-        ball!.position.distanceTo(camera) <= SHADOW_DISTANCE,
+        ball!.position.distanceTo(camera) <= budget.distance,
       states,
     );
     context.renderer.shadowMap.needsUpdate = true;
+    context.container.dataset.renderShadowGpuTier = gpuTier;
   };
 
   return {
@@ -109,12 +156,26 @@ export function createNearbyShadowsPlugin(): NearbyShadowsPlugin {
       enabled = nextEnabled;
       lastUpdateAt = Number.NEGATIVE_INFINITY;
     },
+    setLevel(nextLevel) {
+      level = nextLevel;
+      lastUpdateAt = Number.NEGATIVE_INFINITY;
+    },
+    setGpuFrameTime(gpuMs, targetFps) {
+      const nextTier = shadowGpuTierForFrame(gpuMs, targetFps, gpuTier);
+      if (nextTier === gpuTier) return;
+      gpuTier = nextTier;
+      configured = false;
+      lastUpdateAt = Number.NEGATIVE_INFINITY;
+    },
     teardown(context) {
       context.renderer.shadowMap.autoUpdate = true;
       for (const object of context.scene.children) {
         if (object instanceof DirectionalLight) object.castShadow = false;
       }
       configured = false;
+      configuredLevel = null;
+      gpuTier = "normal";
+      delete context.container.dataset.renderShadowGpuTier;
     },
   };
 }

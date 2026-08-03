@@ -1,13 +1,14 @@
 import {
   DataTexture,
   DynamicDrawUsage,
+  InstancedBufferAttribute,
   InstancedMesh,
   LinearFilter,
   Matrix4,
-  MeshBasicMaterial,
   Object3D,
   PlaneGeometry,
   RedFormat,
+  ShaderMaterial,
   UnsignedByteType,
 } from "three";
 import type {
@@ -58,6 +59,7 @@ export function createContactShadowsPlugin(): ContactShadowsPlugin {
   let texture: DataTexture | null = null;
   let enabled = true;
   let capacity = 0;
+  let opacityAttribute: InstancedBufferAttribute | null = null;
 
   return {
     id: "contact-shadows",
@@ -68,17 +70,42 @@ export function createContactShadowsPlugin(): ContactShadowsPlugin {
           ?.length ?? 8) + 1,
       );
       texture = radialTexture();
-      const material = new MeshBasicMaterial({
-        color: 0x000000,
-        alphaMap: texture,
-        opacity: 0.46,
+      const material = new ShaderMaterial({
+        uniforms: { alphaMap: { value: texture } },
+        vertexShader: `
+          attribute float instanceOpacity;
+          varying vec2 vUv;
+          varying float vOpacity;
+          void main() {
+            vUv = uv;
+            vOpacity = instanceOpacity;
+            gl_Position = projectionMatrix * modelViewMatrix * instanceMatrix * vec4(position, 1.0);
+          }
+        `,
+        fragmentShader: `
+          uniform sampler2D alphaMap;
+          varying vec2 vUv;
+          varying float vOpacity;
+          void main() {
+            float alpha = texture2D(alphaMap, vUv).r * vOpacity;
+            if (alpha < 0.003) discard;
+            gl_FragColor = vec4(0.0, 0.0, 0.0, alpha);
+          }
+        `,
         transparent: true,
         depthWrite: false,
         toneMapped: false,
         polygonOffset: true,
         polygonOffsetFactor: -1,
       });
-      mesh = new InstancedMesh(new PlaneGeometry(1, 1), material, capacity);
+      const geometry = new PlaneGeometry(1, 1);
+      opacityAttribute = new InstancedBufferAttribute(
+        new Float32Array(capacity),
+        1,
+      );
+      opacityAttribute.setUsage(DynamicDrawUsage);
+      geometry.setAttribute("instanceOpacity", opacityAttribute);
+      mesh = new InstancedMesh(geometry, material, capacity);
       mesh.name = "contact-shadows-instanced";
       mesh.instanceMatrix.setUsage(DynamicDrawUsage);
       mesh.frustumCulled = false;
@@ -88,7 +115,8 @@ export function createContactShadowsPlugin(): ContactShadowsPlugin {
       context.container.dataset.contactShadowDrawCalls = "1";
     },
     beforeRender(context: PlayerRenderContext) {
-      if (!mesh) return;
+      if (!mesh || !opacityAttribute) return;
+      const opacities = opacityAttribute;
       let index = 0;
       const setShadow = (
         object: Object3D | null,
@@ -101,15 +129,21 @@ export function createContactShadowsPlugin(): ContactShadowsPlugin {
         const distance = context.camera.position.distanceTo(object.position);
         if (!enabled || height > maxHeight || distance > 5200) {
           mesh!.setMatrixAt(index, hidden);
+          opacities.setX(index, 0);
           index += 1;
           return;
         }
         const heightScale = Math.max(0.24, 1 - height / maxHeight);
+        const distanceFade = Math.max(0.35, 1 - distance / 7000);
         helper.position.set(object.position.x, 3.5, object.position.z);
         helper.rotation.set(-Math.PI / 2, 0, 0);
         helper.scale.set(width * heightScale, depth * heightScale, 1);
         helper.updateMatrix();
         mesh!.setMatrixAt(index, helper.matrix);
+        opacities.setX(
+          index,
+          0.46 * Math.pow(heightScale, 1.35) * distanceFade,
+        );
         index += 1;
       };
 
@@ -119,9 +153,11 @@ export function createContactShadowsPlugin(): ContactShadowsPlugin {
       setShadow(context.ball.object3d, 145, 145, 1900);
       while (index < capacity) {
         mesh.setMatrixAt(index, hidden);
+        opacities.setX(index, 0);
         index += 1;
       }
       mesh.instanceMatrix.needsUpdate = true;
+      opacities.needsUpdate = true;
       mesh.visible = enabled;
     },
     setEnabled(nextEnabled) {
@@ -137,6 +173,7 @@ export function createContactShadowsPlugin(): ContactShadowsPlugin {
         else material.dispose();
       }
       mesh = null;
+      opacityAttribute = null;
       texture?.dispose();
       texture = null;
       delete context.container.dataset.contactShadows;

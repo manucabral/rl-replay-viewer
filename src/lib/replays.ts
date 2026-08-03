@@ -59,7 +59,13 @@ export function mergeReplayItems(
   incoming: ReplayListItem[],
 ): ReplayListItem[] {
   const byId = new Map(current.map((item) => [item.id, item]));
-  for (const item of incoming) byId.set(item.id, item);
+  for (const item of incoming) {
+    const existing = byId.get(item.id);
+    byId.set(item.id, {
+      ...item,
+      title: item.title ?? existing?.title,
+    });
+  }
   return [...byId.values()].sort((a, b) => b.lastModified - a.lastModified);
 }
 

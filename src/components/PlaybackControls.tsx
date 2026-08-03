@@ -80,7 +80,6 @@ export function PlaybackControls({
     <div className="playback-console">
       <div className="timeline-row">
         <span className="timeline-time">
-          <small>TIME</small>
           <b>{formatDuration(snapshot.currentTime, true)}</b>
           <i>/</i>
           <span>{formatDuration(snapshot.duration)}</span>
@@ -189,27 +188,27 @@ export function PlaybackControls({
             CAMERA
           </span>
           <select
-            value={cameraMode}
-            onChange={(event) => onCameraMode(event.target.value as CameraMode)}
+            value={
+              cameraMode === "follow" && snapshot.attachedPlayerId
+                ? snapshot.attachedPlayerId
+                : cameraMode
+            }
+            onChange={(event) => {
+              const value = event.target.value;
+              const isPlayerId = replay.players.some(
+                (track) => track.id === value,
+              );
+              if (isPlayerId) onFollowPlayer(value);
+              else onCameraMode(value as CameraMode);
+            }}
             aria-label="Camera mode"
           >
             <option value="orbit">Orbit</option>
             <option value="free">Free</option>
             <option value="ballOrbit">Ball orbit</option>
-            <option value="follow">Follow player</option>
-          </select>
-          <select
-            value={snapshot.attachedPlayerId ?? ""}
-            onChange={(event) => {
-              const id = event.target.value || null;
-              onFollowPlayer(id);
-            }}
-            aria-label="Followed player"
-          >
-            <option value="">No player</option>
             {replay.players.map((track) => (
               <option value={track.id} key={track.id}>
-                {track.name}
+                Follow: {track.name}
               </option>
             ))}
           </select>

@@ -26,10 +26,17 @@ describe("replay file handling", () => {
   it("merges duplicates and sorts newest first", () => {
     const old = replayItemFromFile(replayFile("old.replay", 10, 100));
     const newest = replayItemFromFile(replayFile("new.replay", 10, 300));
+    old.title = "Mi análisis";
     expect(mergeReplayItems([old], [old, newest]).map((item) => item.name)).toEqual([
       "new.replay",
       "old.replay",
     ]);
+    expect(
+      mergeReplayItems(
+        [old],
+        [replayItemFromFile(replayFile("old.replay", 10, 100))],
+      )[0].title,
+    ).toBe("Mi análisis");
   });
 });
 

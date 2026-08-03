@@ -1,0 +1,71 @@
+:root {
+  color-scheme: dark;
+  font-family: "Archivo Variable", sans-serif;
+  color: #eef4f7;
+  background: #030507;
+  font-synthesis: none;
+  text-rendering: optimizeLegibility;
+  --ink: #030507;
+  --panel: #080b0f;
+  --panel-raised: #0d1117;
+  --line: rgba(255, 255, 255, 0.1);
+  --line-bright: rgba(255, 255, 255, 0.22);
+  --muted: #7f8b93;
+  --blue: #26b9ff;
+  --blue-deep: #075d9e;
+  --orange: #ff7a1a;
+  --orange-deep: #a53e08;
+  --boost-yellow: #ffc400;
+  --lime: #c6ff3f;
+  --danger: #ff465d;
+  --display: "Oxanium Variable", sans-serif;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html,
+body,
+#root {
+  min-width: 320px;
+  min-height: 100%;
+  margin: 0;
+}
+
+body {
+  min-height: 100vh;
+  overflow: hidden;
+  background:
+    radial-gradient(circle at 78% -20%, rgba(38, 185, 255, 0.1), transparent 34%),
+    #030507;
+}
+
+button,
+input,
+select {
+  font: inherit;
+}
+
+button {
+  color: inherit;
+}
+
+button:focus-visible,
+input:focus-visible,
+select:focus-visible {
+  outline: 2px solid var(--lime);
+  outline-offset: 2px;
+}
+
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border: 0;
+}

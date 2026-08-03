@@ -20,6 +20,10 @@ export interface AnalysisOverlayOptions {
   pressure: boolean;
   shots: boolean;
   averages: boolean;
+  trailMode: "recent" | "focused" | "full";
+  currentTime: number;
+  trailWindowSeconds: number;
+  focusPlayerId: string | null;
 }
 
 export interface AnalysisOverlayPlugin extends PlayerPlugin {
@@ -34,12 +38,28 @@ const DEFAULT_OPTIONS: AnalysisOverlayOptions = {
   pressure: false,
   shots: true,
   averages: true,
+  trailMode: "recent",
+  currentTime: 0,
+  trailWindowSeconds: 8,
+  focusPlayerId: null,
 };
 
-function positions(values: Float32Array, stride: number): Float32Array {
-  const result = new Float32Array((values.length / stride) * 3);
+function positions(
+  values: Float32Array,
+  stride: number,
+  startTime = Number.NEGATIVE_INFINITY,
+  endTime = Number.POSITIVE_INFINITY,
+): Float32Array {
+  let count = 0;
+  for (let base = 0; base < values.length; base += stride) {
+    const time = values[base];
+    if (time >= startTime && time <= endTime) count += 1;
+  }
+  const result = new Float32Array(count * 3);
   let output = 0;
   for (let base = 0; base < values.length; base += stride) {
+    const time = values[base];
+    if (time < startTime || time > endTime) continue;
     result[output++] = values[base + 1];
     result[output++] = values[base + 2] + 18;
     result[output++] = values[base + 3];
@@ -80,13 +100,20 @@ export function createAnalysisOverlayPlugin(
     root = new Group();
     root.name = "replay-analysis-overlay";
     root.visible = enabled;
+    const windowed = options.trailMode !== "full";
+    const startTime = windowed
+      ? Math.max(0, options.currentTime - options.trailWindowSeconds)
+      : Number.NEGATIVE_INFINITY;
+    const endTime = windowed
+      ? options.currentTime + 0.25
+      : Number.POSITIVE_INFINITY;
 
     if (options.ball && dataset.ball.length) {
       const geometry = new BufferGeometry();
       geometry.setAttribute(
         "position",
         new Float32BufferAttribute(
-          positions(dataset.ball, dataset.ballStride),
+          positions(dataset.ball, dataset.ballStride, startTime, endTime),
           3,
         ),
       );
@@ -105,10 +132,20 @@ export function createAnalysisOverlayPlugin(
 
     if (options.players) {
       for (const track of dataset.players) {
+        if (
+          options.trailMode === "focused" &&
+          options.focusPlayerId &&
+          track.id !== options.focusPlayerId
+        ) {
+          continue;
+        }
         const geometry = new BufferGeometry();
         geometry.setAttribute(
           "position",
-          new Float32BufferAttribute(positions(track.samples, track.stride), 3),
+          new Float32BufferAttribute(
+            positions(track.samples, track.stride, startTime, endTime),
+            3,
+          ),
         );
         root.add(
           new Line(
@@ -116,7 +153,7 @@ export function createAnalysisOverlayPlugin(
             new LineBasicMaterial({
               color: track.team === 1 ? 0xff7a1a : 0x26b9ff,
               transparent: true,
-              opacity: 0.36,
+              opacity: options.trailMode === "full" ? 0.14 : options.trailMode === "focused" ? 0.74 : 0.46,
               depthWrite: false,
             }),
           ),

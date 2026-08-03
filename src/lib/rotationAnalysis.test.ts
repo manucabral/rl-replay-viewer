@@ -80,4 +80,26 @@ describe("rotation analysis", () => {
       true,
     );
   });
+
+  it("detects a sustained double commit", () => {
+    const dataset: ReplayAnalysisDataset = {
+      duration: 1.2,
+      ballStride: 5,
+      ball: new Float32Array([0, 0, 100, 500, 500, 1.2, 0, 100, 500, 500]),
+      players: ["one", "two"].map((id, index) => ({
+        id,
+        name: id,
+        team: 0,
+        stride: 7 as const,
+        samples: new Float32Array([
+          0, index * 100, 20, 450, 1000, 50, 0,
+          1.2, index * 100, 20, 520, 1000, 45, 0,
+        ]),
+      })),
+    };
+    const analysis = analyzeRotations(dataset, { blue: 1, orange: -1 });
+    expect(
+      analysis.findings.some((finding) => finding.kind === "double_commit"),
+    ).toBe(true);
+  });
 });

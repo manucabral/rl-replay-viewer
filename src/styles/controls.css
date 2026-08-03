@@ -1,0 +1,506 @@
+/* Simpler playback HUD: one time label, one continuous progress rail and a
+   quieter secondary control row. */
+.playback-console {
+  padding: 9px 11px 8px;
+  border-color: rgba(255, 255, 255, 0.1);
+  background: rgba(4, 8, 11, 0.9);
+  backdrop-filter: blur(8px);
+}
+
+.playback-console::before,
+.playback-console::after {
+  display: none;
+}
+
+.timeline-row {
+  grid-template-columns: minmax(102px, auto) minmax(0, 1fr);
+  gap: 10px;
+}
+
+.timeline-time {
+  display: flex;
+  align-items: baseline;
+  gap: 5px;
+  color: #788991;
+  font-size: 0.7rem;
+  white-space: nowrap;
+}
+
+.timeline-time b {
+  color: #e7f0f2;
+  font-size: 0.82rem;
+  font-weight: 680;
+}
+
+.timeline-time i {
+  color: #506068;
+  font-style: normal;
+}
+
+.timeline-shell {
+  height: 22px;
+}
+
+.timeline-shell input {
+  top: 8px;
+  height: 6px;
+  border-radius: 999px;
+}
+
+.timeline-shell input::-webkit-slider-thumb {
+  width: 14px;
+  height: 14px;
+  border: 2px solid #051017;
+  border-radius: 50%;
+  clip-path: none;
+}
+
+.timeline-shell input::-moz-range-thumb {
+  width: 12px;
+  height: 12px;
+  border: 2px solid #051017;
+  border-radius: 50%;
+}
+
+.event-marker {
+  top: 0;
+}
+
+.control-row {
+  gap: 6px;
+  margin-top: 4px;
+  padding-top: 7px;
+  border-top: 1px solid rgba(122, 145, 157, 0.09);
+}
+
+.transport-controls .play-button {
+  width: 38px;
+  height: 30px;
+}
+
+.timeline-event-nav button,
+.speed-controls button,
+.draw-button,
+.director-button,
+.camera-controls select {
+  min-height: 30px;
+}
+
+@container analysis (max-width: 410px) {
+  .analysis-subnav {
+    min-height: 46px;
+  }
+
+  .analysis-subnav button {
+    min-height: 34px;
+  }
+
+  .boost-team-summary,
+  .boost-player-card__metrics {
+    grid-template-columns: 1fr 1fr;
+  }
+
+  .boost-player-card__route .sparkline {
+    width: 100%;
+    height: 34px;
+    margin-left: 0;
+  }
+}
+
+@media (max-width: 700px) {
+  .quality-selector {
+    width: min(188px, calc(100vw - 76px));
+    height: 38px;
+    overflow: visible;
+    border: 0;
+    background: transparent;
+  }
+
+  .quality-selector > .quality-selector__label,
+  .quality-selector > button {
+    display: none;
+  }
+
+  .quality-selector__mobile {
+    display: grid;
+    width: 100%;
+    grid-template-columns: auto minmax(0, 1fr);
+    align-items: center;
+    gap: 7px;
+    color: #7d8c94;
+    font: 650 0.62rem/1 var(--display);
+    letter-spacing: 0.08em;
+  }
+
+  .quality-selector__mobile select {
+    width: 100%;
+    min-width: 0;
+    height: 36px;
+    padding: 0 25px 0 8px;
+    border: 1px solid rgba(122, 145, 157, 0.22);
+    border-radius: 0;
+    background: #080d11;
+    color: #d4dfe3;
+    font: 620 0.72rem/1 var(--display);
+  }
+
+  .playback-console {
+    padding: 8px;
+  }
+
+  .timeline-row {
+    grid-template-columns: minmax(92px, auto) minmax(0, 1fr);
+    gap: 7px;
+  }
+
+  .timeline-time {
+    font-size: 0.62rem;
+  }
+
+  .timeline-time b {
+    font-size: 0.72rem;
+  }
+
+  .control-row {
+    overflow-x: auto;
+    scrollbar-width: none;
+  }
+}
+
+/* Render sidebar only exposes useful status. Technical DPR/GPU controls are
+   intentionally handled by the presets. */
+.performance-telemetry__summary {
+  margin: 0;
+  padding: 16px 18px 4px;
+  color: #a8b7bd;
+  font: 500 .86rem/1.55 "Archivo Variable", sans-serif;
+}
+
+.performance-telemetry__grid {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
+.performance-telemetry__notice {
+  display: grid;
+  gap: 5px;
+  margin: 12px;
+  padding: 14px;
+  border: 1px solid rgba(198,255,63,.18);
+  background: rgba(198,255,63,.035);
+}
+
+.performance-telemetry__notice strong {
+  color: var(--lime);
+  font: 700 .72rem/1 var(--display);
+  letter-spacing: .09em;
+}
+
+.performance-telemetry__notice span {
+  color: #91a1a9;
+  font: 500 .75rem/1.45 "Archivo Variable", sans-serif;
+}
+
+/* Readable playback console: larger transport targets, clear groups and a
+   progress rail that can be grabbed without pixel hunting. */
+.playback-console {
+  padding: 11px 13px 10px;
+}
+
+.timeline-row {
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 14px;
+}
+
+.timeline-time {
+  display: grid;
+  grid-template-columns: auto auto auto;
+  align-items: baseline;
+  min-width: 132px;
+  gap: 4px;
+}
+
+.timeline-time > small {
+  grid-column: 1 / -1;
+  color: #71828a;
+  font-size: .57rem;
+  font-weight: 750;
+  letter-spacing: .12em;
+}
+
+.timeline-time b {
+  font-size: .95rem;
+}
+
+.timeline-time > span {
+  color: #819198;
+  font-size: .75rem;
+}
+
+.timeline-shell {
+  height: 30px;
+}
+
+.timeline-shell input {
+  top: 10px;
+  height: 8px;
+}
+
+.timeline-shell input::-webkit-slider-thumb {
+  width: 18px;
+  height: 18px;
+}
+
+.control-row {
+  gap: 8px;
+  padding-top: 9px;
+}
+
+.transport-controls .play-button {
+  display: flex;
+  width: auto;
+  min-width: 82px;
+  height: 38px;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  font: 750 .69rem/1 var(--display);
+  letter-spacing: .06em;
+}
+
+.timeline-event-nav button,
+.speed-controls button,
+.draw-button,
+.director-button,
+.camera-controls select,
+.fullscreen-button {
+  min-height: 38px;
+}
+
+.timeline-event-nav button {
+  min-width: 58px;
+  font-size: .66rem;
+}
+
+.speed-controls {
+  gap: 4px;
+  padding-inline: 4px;
+}
+
+.speed-controls .control-label {
+  font-size: .58rem;
+}
+
+.speed-controls button {
+  min-width: 40px;
+  font-size: .66rem;
+}
+
+.draw-button {
+  min-width: 112px;
+}
+
+.director-button {
+  min-width: 88px;
+}
+
+.fullscreen-button {
+  display: flex;
+  width: auto;
+  min-width: 42px;
+  padding-inline: 11px;
+  gap: 7px;
+  font: 700 .62rem/1 var(--display);
+}
+
+@media (max-width: 760px) {
+  .fullscreen-button span,
+  .camera-controls .control-label,
+  .speed-controls .control-label {
+    display: none;
+  }
+
+  .timeline-row {
+    grid-template-columns: 1fr;
+    gap: 4px;
+  }
+
+  .timeline-time {
+    min-width: 0;
+  }
+
+  .control-row {
+    overflow-x: auto;
+    scrollbar-width: thin;
+  }
+}
+
+/* One quality control for every viewport. Preset details stay inside the
+   native dropdown instead of occupying the navbar with four buttons. */
+.quality-selector {
+  position: absolute;
+  left: 50%;
+  display: grid;
+  width: 244px;
+  height: 44px;
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: center;
+  gap: 10px;
+  padding: 4px 5px 4px 11px;
+  overflow: visible;
+  border: 1px solid rgba(122,145,157,.22);
+  background: rgba(7,13,17,.96);
+  transform: translateX(-50%);
+}
+
+.quality-selector__label {
+  padding: 0;
+  color: #71818a;
+  font: 700 .62rem/1 var(--display);
+  letter-spacing: .12em;
+}
+
+.quality-selector__control {
+  position: relative;
+  display: block;
+  min-width: 0;
+  height: 34px;
+}
+
+.quality-selector__control select {
+  width: 100%;
+  height: 100%;
+  padding: 0 30px 0 10px;
+  border: 0;
+  border-inline-start: 1px solid rgba(122,145,157,.16);
+  border-radius: 0;
+  outline: 0;
+  appearance: none;
+  color: #dce8ec;
+  background: rgba(38,185,255,.055);
+  font: 700 .72rem/1 var(--display);
+  letter-spacing: .025em;
+  cursor: pointer;
+}
+
+.quality-selector__control i {
+  position: absolute;
+  top: 50%;
+  right: 11px;
+  width: 7px;
+  height: 7px;
+  border-right: 2px solid var(--blue);
+  border-bottom: 2px solid var(--blue);
+  pointer-events: none;
+  transform: translateY(-70%) rotate(45deg);
+}
+
+.quality-selector:focus-within {
+  border-color: rgba(38,185,255,.58);
+  box-shadow: inset 0 -2px var(--blue);
+}
+
+@media (max-width: 700px) {
+  .quality-selector {
+    width: min(224px, calc(100vw - 86px));
+    height: 42px;
+    padding-block: 3px;
+    border: 1px solid rgba(122,145,157,.22);
+    background: rgba(7,13,17,.96);
+  }
+}
+
+@media (max-width: 430px) {
+  .quality-selector {
+    width: min(184px, calc(100vw - 78px));
+    grid-template-columns: 1fr;
+    padding-inline-start: 5px;
+  }
+
+  .quality-selector__label {
+    display: none;
+  }
+
+  .quality-selector__control select {
+    border-inline-start: 0;
+  }
+}
+
+/* Interaction fixes and a quieter control surface. */
+select {
+  color-scheme: dark;
+}
+
+select option {
+  color: #e7eff2;
+  background: #0a1014;
+}
+
+/* The drawing canvas must sit above the replay, while the transport remains
+   reachable so DRAW can behave as a real on/off toggle. */
+.playback-console {
+  z-index: 92;
+}
+
+.telestrator-toolbar {
+  z-index: 93;
+}
+
+.guided-review-readout {
+  z-index: 1000;
+  isolation: isolate;
+  pointer-events: auto;
+}
+
+.guided-review-readout button {
+  position: relative;
+  z-index: 1;
+  pointer-events: auto;
+}
+
+.viewer-stage.is-hud-idle:not(:focus-within) .guided-review-readout {
+  opacity: 1;
+  pointer-events: auto;
+  transform: none;
+}
+
+/* Quality is a lightweight navbar preference, not a separate panel. */
+.quality-selector {
+  width: 214px;
+  height: 38px;
+  gap: 7px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+}
+
+.quality-selector__label {
+  color: #64747c;
+  font-size: .58rem;
+}
+
+.quality-selector__control {
+  height: 34px;
+}
+
+.quality-selector__control select {
+  padding-inline: 9px 27px;
+  border: 0;
+  background: transparent;
+  color: #c8d4d9;
+  font-size: .68rem;
+}
+
+.quality-selector__control select:hover {
+  background: rgba(255,255,255,.035);
+  color: #eef5f7;
+}
+
+.quality-selector__control i {
+  right: 9px;
+  border-color: #71828a;
+}
+
+.quality-selector:focus-within {
+  border-color: transparent;
+  box-shadow: none;
+}

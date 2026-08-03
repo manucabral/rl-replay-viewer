@@ -34,12 +34,12 @@ interface CarProxy {
 }
 
 const hiddenMatrix = new Matrix4().makeScale(0.0001, 0.0001, 0.0001);
-const proxyDistance: Record<LodLevel, number> = {
+export const carProxyDistance: Record<LodLevel, number> = {
   high: Number.POSITIVE_INFINITY,
-  // Preserve the recorded car silhouette in automatic modes. Only the
-  // explicitly selected Extreme mode is allowed to use box proxies.
-  medium: Number.POSITIVE_INFINITY,
-  low: Number.POSITIVE_INFINITY,
+  // At these distances the body occupies only a few pixels. A shared
+  // instanced silhouette avoids drawing every wheel/body sub-mesh.
+  medium: 5200,
+  low: 3300,
   extreme: 0,
 };
 
@@ -48,6 +48,7 @@ export function createAutomaticLodPlugin(): AutomaticLodPlugin {
   let level: LodLevel = "high";
   let proxies: CarProxy[] = [];
   let meshes: InstancedMesh[] = [];
+  let proxiesNeedClear = true;
 
   const setup = (context: PlayerPluginContext) => {
     const actorEntries = Object.entries(
@@ -89,12 +90,24 @@ export function createAutomaticLodPlugin(): AutomaticLodPlugin {
     meshes.forEach((mesh) => {
       mesh.instanceMatrix.needsUpdate = true;
     });
+    proxiesNeedClear = false;
   };
 
   const update = (context: PlayerRenderContext) => {
-    const distance = proxyDistance[level];
+    const distance = carProxyDistance[level];
     const cameraPosition = context.camera.position;
     const actors = context.player.actorManager.actors as Record<string, CarActor>;
+    if (distance === Number.POSITIVE_INFINITY) {
+      if (!proxiesNeedClear) return;
+      for (const proxy of proxies) {
+        proxy.mesh.setMatrixAt(proxy.instance, hiddenMatrix);
+      }
+      meshes.forEach((mesh) => {
+        mesh.instanceMatrix.needsUpdate = true;
+      });
+      proxiesNeedClear = false;
+      return;
+    }
     for (const proxy of proxies) {
       const actor = actors[proxy.actorId];
       if (!actor) {
@@ -125,7 +138,9 @@ export function createAutomaticLodPlugin(): AutomaticLodPlugin {
     setup,
     beforeRender: update,
     setLevel(nextLevel) {
+      if (level === nextLevel) return;
       level = nextLevel;
+      if (nextLevel === "high") proxiesNeedClear = true;
     },
     getLevel() {
       return level;
@@ -147,6 +162,7 @@ export function createAutomaticLodPlugin(): AutomaticLodPlugin {
       });
       proxies = [];
       meshes = [];
+      proxiesNeedClear = true;
     },
   };
 }

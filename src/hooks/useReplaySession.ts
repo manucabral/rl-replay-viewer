@@ -7,58 +7,33 @@ import type {
 } from "@rlrml/player";
 import {
   getCachedReplayBuffers,
-  hasCachedReplay,
   replayCacheKey,
   scheduleReplayCacheWrite,
-  setCachedReplayBuffers,
 } from "../lib/replayCache";
 import { getReplayMetadata } from "../lib/replayMetadata";
 import { assertReplayFile, getReplayFile } from "../lib/replays";
 import {
   deserializeReplay,
-  parseReplayBuffersInWorker,
+  parseReplayInWorker,
+  type ParsedReplayLoadResult,
 } from "../lib/parseReplay";
 import {
   installPlayerPerformanceController,
   type PlayerPerformanceController,
 } from "../lib/playerPerformance";
-import { createLightweightBoostPadsPlugin } from "../lib/lightweightBoostPads";
-import { createAutomaticLodPlugin } from "../lib/automaticLod";
-import { createNearbyShadowsPlugin } from "../lib/nearbyShadows";
-import { createStadiumLodPlugin } from "../lib/stadiumLod";
-import { createAdaptivePlayerOverlayPlugin } from "../lib/adaptivePlayerOverlay";
-import { createMaterialLodPlugin } from "../lib/materialLod";
-import { createCulledBoostTrailsPlugin } from "../lib/culledBoostTrails";
-import { createCameraCollisionPlugin } from "../lib/cameraCollision";
-import { createRecordedCameraLookPlugin } from "../lib/recordedCameraLook";
-import { createStadiumAppearancePlugin } from "../lib/stadiumAppearance";
-import { createRocketLeagueFieldPlugin } from "../lib/rocketLeagueField";
-import { createBakedLightingPlugin } from "../lib/bakedLighting";
-import { createCarPbrMaterialsPlugin } from "../lib/carPbrMaterials";
-import { createTextureCompressionPlugin } from "../lib/textureCompression";
-import { createContactShadowsPlugin } from "../lib/contactShadows";
-import { createBallAndGrassPbrPlugin } from "../lib/ballAndGrassPbr";
-import { createFlickCameraStabilizerPlugin } from "../lib/flickCameraStabilizer";
-import { createPostProcessingPlugin } from "../lib/postProcessing";
+import { withTimeout } from "../lib/asyncTimeout";
 import {
-  createReplayAudioPlugin,
-  type ReplayAudioPlugin,
-} from "../lib/replayAudio";
-import {
-  createAnalysisOverlayPlugin,
-  type AnalysisOverlayPlugin,
-} from "../lib/analysisOverlay";
-import {
-  asSubtrActorPlayer,
-  BinaryReplayAdapter,
-  enableBinaryAdapterSampling,
-} from "../lib/binaryMotion";
+  publishReplayLoadMetrics,
+  publishVisualEnhancementMetrics,
+  usedHeapBytes,
+} from "../lib/replayLoadMetrics";
 import type {
   RenderQuality,
   AdvancedRenderSettings,
   ReplayListItem,
   ReplayLoadState,
   ReplaySession,
+  ReplayLoadMetrics,
 } from "../types";
 import {
   EMPTY_TACTICAL_ANALYSIS,
@@ -72,12 +47,24 @@ import {
   EMPTY_ROTATION_ANALYSIS,
   type RotationAnalysis,
 } from "../lib/rotationAnalysis";
+import { isAbortError, replayAbortError } from "../runtime/session/abort";
+import {
+  createReplayPreloadTask,
+  type ReplayPreloadTask,
+  type ReplayPreloadStatus,
+} from "../runtime/session/preloadTask";
+import {
+  disposeReplayPlayer,
+  enqueuePlayerMutation,
+} from "../runtime/session/playerLifecycle";
 
 const EMPTY_LOAD_STATE: ReplayLoadState = {
   status: "idle",
   progress: null,
   error: null,
 };
+const PLAYER_READY_TIMEOUT_MS = 45_000;
+const REPLAY_REPLACE_TIMEOUT_MS = 30_000;
 
 function initialSnapshot(replay: ReplayModel): PlayerSnapshot {
   return {
@@ -109,53 +96,60 @@ export function useReplaySession(
   const [loadState, setLoadState] = useState<ReplayLoadState>(EMPTY_LOAD_STATE);
   const [session, setSession] = useState<ReplaySession | null>(null);
   const playerRef = useRef<ReplayPlayer | null>(null);
-  // Serializes the create-or-replace-replay section below. Without this, two
-  // rapid replay selections (e.g. a cached one picked right after a slow
-  // one) can run `replaceReplay`/`new ReplayPlayer` concurrently on the same
-  // player/viewport with no guaranteed completion order — whichever finishes
-  // last silently wins, even if the user picked it first. Combined with the
-  // generation check inside, only the truly latest selection ever applies.
   const playerMutationRef = useRef<Promise<unknown>>(Promise.resolve());
+  const selectedItemRef = useRef<ReplayListItem | null>(null);
   const generationRef = useRef(0);
+  const loadAbortRef = useRef<AbortController | null>(null);
+  const mountedRef = useRef(true);
   const unsubscribeRef = useRef<(() => void) | null>(null);
   const performanceControllerRef =
     useRef<PlayerPerformanceController | null>(null);
-  const preloadPromisesRef = useRef(new Map<string, Promise<void>>());
+  const preloadTasksRef = useRef(new Map<string, ReplayPreloadTask>());
   const [preloadStates, setPreloadStates] = useState<
-    Record<string, "preloading" | "ready" | "error">
+    Record<string, ReplayPreloadStatus>
   >({});
 
-  const disposePlayer = useCallback(() => {
-    unsubscribeRef.current?.();
-    unsubscribeRef.current = null;
-    performanceControllerRef.current?.dispose();
-    performanceControllerRef.current = null;
-    playerRef.current?.destroy();
-    playerRef.current = null;
-    const viewport = viewportRef.current;
-    if (viewport) {
-      viewport.replaceChildren();
-      delete viewport.dataset.motionFormat;
-      delete viewport.dataset.motionBytes;
-      delete viewport.dataset.motionSamples;
-      delete viewport.dataset.motionSourceBytes;
-      delete viewport.dataset.cameraLookSamples;
-    }
+  const disposeCurrentPlayer = useCallback(async () => {
+    await disposeReplayPlayer({
+      player: playerRef,
+      mutation: playerMutationRef,
+      unsubscribe: unsubscribeRef,
+      performanceController: performanceControllerRef,
+      viewport: viewportRef,
+    });
   }, [viewportRef]);
+
+  const cancelPreloads = useCallback((exceptId?: string) => {
+    for (const [id, task] of preloadTasksRef.current) {
+      if (id !== exceptId) task.cancel();
+    }
+  }, []);
+
+  const cancelPreload = useCallback((id: string) => {
+    preloadTasksRef.current.get(id)?.cancel();
+  }, []);
 
   const clear = useCallback(() => {
     generationRef.current += 1;
-    disposePlayer();
+    loadAbortRef.current?.abort();
+    loadAbortRef.current = null;
+    selectedItemRef.current = null;
+    cancelPreloads();
+    void disposeCurrentPlayer();
     setSession(null);
     setLoadState(EMPTY_LOAD_STATE);
-  }, [disposePlayer]);
+  }, [cancelPreloads, disposeCurrentPlayer]);
 
   useEffect(() => {
+    mountedRef.current = true;
     return () => {
+      mountedRef.current = false;
       generationRef.current += 1;
-      disposePlayer();
+      loadAbortRef.current?.abort();
+      cancelPreloads();
+      void disposeCurrentPlayer();
     };
-  }, [disposePlayer]);
+  }, [cancelPreloads, disposeCurrentPlayer]);
 
   useEffect(() => {
     performanceControllerRef.current?.setQuality(quality);
@@ -165,104 +159,133 @@ export function useReplaySession(
     performanceControllerRef.current?.setAdvancedSettings(advancedSettings);
   }, [advancedSettings]);
 
-  const preloadReplay = useCallback(async (item: ReplayListItem) => {
-    const existing = preloadPromisesRef.current.get(item.id);
-    if (existing) return existing;
-
-    const preload = (async () => {
-      const cacheKey = replayCacheKey(item.id);
-      if (await hasCachedReplay(cacheKey)) {
-        setPreloadStates((current) => ({ ...current, [item.id]: "ready" }));
-        return;
-      }
-      setPreloadStates((current) => ({
-        ...current,
-        [item.id]: "preloading",
-      }));
-      await new Promise<void>((resolve) => {
-        if ("requestIdleCallback" in window) {
-          window.requestIdleCallback(() => resolve(), { timeout: 2500 });
-        } else {
-          globalThis.setTimeout(resolve, 800);
-        }
+  const preloadReplay = useCallback(
+    (item: ReplayListItem): Promise<void> => {
+      const existing = preloadTasksRef.current.get(item.id);
+      if (existing) return existing.promise.then(() => {}, () => {});
+      const task = createReplayPreloadTask(item, {
+        onStart: () => cancelPreloads(item.id),
+        onStatus: (status) => {
+          if (!mountedRef.current) return;
+          setPreloadStates((current) => ({ ...current, [item.id]: status }));
+        },
+        onError: (error) => {
+          preloadTasksRef.current.delete(item.id);
+          if (!mountedRef.current || isAbortError(error)) return;
+          setPreloadStates((current) => ({
+            ...current,
+            [item.id]: "error",
+          }));
+        },
       });
-      const file = await getReplayFile(item);
-      assertReplayFile(file);
-      const serialized = await parseReplayBuffersInWorker(
-        new Uint8Array(await file.arrayBuffer()),
-        { reportEveryNFrames: 800 },
-      );
-      await setCachedReplayBuffers(cacheKey, serialized);
-      setPreloadStates((current) => ({ ...current, [item.id]: "ready" }));
-    })().catch(() => {
-      setPreloadStates((current) => ({ ...current, [item.id]: "error" }));
-    });
-
-    preloadPromisesRef.current.set(item.id, preload);
-    await preload;
-  }, []);
+      preloadTasksRef.current.set(item.id, task);
+      return task.promise.then(() => {}, () => {});
+    },
+    [cancelPreloads],
+  );
 
   const loadReplay = useCallback(
     async (item: ReplayListItem) => {
+      selectedItemRef.current = item;
+      const startedAt = performance.now();
+      const initialHeapBytes = usedHeapBytes();
+      let readingMs = 0;
+      let cacheMs = 0;
+      let parsingMs = 0;
+      let runtimeImportMs = 0;
+      let preparingMs = 0;
+      let mountingMs = 0;
+      let source: ReplayLoadMetrics["source"] = "worker";
       const generation = generationRef.current + 1;
       generationRef.current = generation;
+      loadAbortRef.current?.abort();
+      const controller = new AbortController();
+      loadAbortRef.current = controller;
+      cancelPreloads(item.id);
       unsubscribeRef.current?.();
       unsubscribeRef.current = null;
       if (!playerRef.current) setSession(null);
       setLoadState({ status: "reading", progress: null, error: null });
 
       try {
-        const cacheKey = replayCacheKey(item.id);
-        const enginePromise = import("@rlrml/player");
-        const pendingPreload = preloadPromisesRef.current.get(item.id);
-        if (pendingPreload) await pendingPreload;
-        const cachedReplayPromise = getCachedReplayBuffers(cacheKey);
+        const readingStartedAt = performance.now();
         const file = await getReplayFile(item);
         assertReplayFile(file);
-        if (generation !== generationRef.current) return;
+        readingMs = performance.now() - readingStartedAt;
+        if (controller.signal.aborted || generation !== generationRef.current) {
+          throw replayAbortError();
+        }
+
+        // The core runtime remains unreachable until a valid replay is chosen.
+        // Visual fidelity plugins are a second dynamic phase after the canvas
+        // is interactive.
+        const runtimeStartedAt = performance.now();
+        let runtimeLoadedAt = runtimeStartedAt;
+        const runtimePromise = import("../lib/replayRuntime").then((runtime) => {
+          runtimeLoadedAt = performance.now();
+          return runtime;
+        });
+        const cacheKey = replayCacheKey(item.id);
+        const pendingPreload = preloadTasksRef.current.get(item.id);
+        const cacheStartedAt = performance.now();
+        pendingPreload?.start();
+        let preloadedReplay: ParsedReplayLoadResult | null = null;
+        if (pendingPreload) {
+          try {
+            preloadedReplay = await pendingPreload.promise;
+          } catch (error) {
+            if (isAbortError(error)) throw error;
+            // A failed speculative parse is retried as the foreground load.
+          }
+        }
+        const cachedSerialized = preloadedReplay
+          ? null
+          : await getCachedReplayBuffers(cacheKey);
+        cacheMs = performance.now() - cacheStartedAt;
+        if (preloadedReplay) source = "preload";
+        else if (cachedSerialized) source = "cache";
+        if (controller.signal.aborted || generation !== generationRef.current) {
+          throw replayAbortError();
+        }
 
         setLoadState({ status: "loading-engine", progress: null, error: null });
-        const [engine, cachedReplay] = await Promise.all([
-          enginePromise,
-          cachedReplayPromise,
-        ]);
-        if (generation !== generationRef.current) return;
-
         let latestProgress: ReplayLoadProgress | null = null;
-        let serialized = cachedReplay;
-        if (!serialized) {
+        let parsed: ParsedReplayLoadResult;
+        if (preloadedReplay) {
+          parsed = preloadedReplay;
+        } else if (cachedSerialized) {
+          parsed = deserializeReplay(cachedSerialized);
+        } else {
+          const parsingStartedAt = performance.now();
           const bytes = new Uint8Array(await file.arrayBuffer());
           setLoadState({ status: "parsing", progress: null, error: null });
-          const onProgress = (progress: ReplayLoadProgress) => {
-            latestProgress = progress;
-            if (generation === generationRef.current) {
-              setLoadState({ status: "parsing", progress, error: null });
-            }
-          };
-          serialized = await parseReplayBuffersInWorker(bytes, {
+          parsed = await parseReplayInWorker(bytes, {
             reportEveryNFrames: 400,
-            onProgress,
+            signal: controller.signal,
+            onProgress: (progress) => {
+              latestProgress = progress;
+              if (generation === generationRef.current) {
+                setLoadState({ status: "parsing", progress, error: null });
+              }
+            },
           });
-          scheduleReplayCacheWrite(cacheKey, serialized);
+          parsingMs = performance.now() - parsingStartedAt;
+          scheduleReplayCacheWrite(cacheKey, parsed);
         }
-        if (generation !== generationRef.current) return;
-        const parsed = deserializeReplay(serialized);
+        const runtime = await runtimePromise;
+        runtimeImportMs = runtimeLoadedAt - runtimeStartedAt;
+        if (controller.signal.aborted || generation !== generationRef.current) {
+          throw replayAbortError();
+        }
 
-        const viewport = viewportRef.current;
-        if (!viewport) throw new Error("No se pudo crear el visor 3D.");
-        setLoadState({ status: "mounting", progress: latestProgress, error: null });
-
-        const adapter = new BinaryReplayAdapter(
-          parsed.motionDescriptor,
-          parsed.motionBuffer,
-        );
-        const analysis = adapter.buildAnalysisDataset(4000);
-        const replayAnalysisMeta = parsed.replay as typeof parsed.replay & {
-          analysisLiveIntervals?: typeof analysis.liveIntervals;
-          analysisLiveDuration?: number;
-        };
-        analysis.liveIntervals = replayAnalysisMeta.analysisLiveIntervals;
-        analysis.liveDuration = replayAnalysisMeta.analysisLiveDuration;
+        const preparingStartedAt = performance.now();
+        const prepared = runtime.prepareRuntimeReplay(parsed);
+        if (!parsed.analysisDataset && source === "cache") {
+          // Upgrade compatible cache records in the background. The current
+          // opening remains fast and the next one can skip dataset packing.
+          parsed.analysisDataset = prepared.analysis;
+          scheduleReplayCacheWrite(cacheKey, parsed);
+        }
         const tactical =
           (
             parsed.replay as typeof parsed.replay & {
@@ -281,6 +304,81 @@ export function useReplaySession(
               rotationAnalysis?: RotationAnalysis;
             }
           ).rotationAnalysis ?? EMPTY_ROTATION_ANALYSIS;
+        preparingMs = performance.now() - preparingStartedAt;
+        const viewport = viewportRef.current;
+        if (!viewport) throw new Error("Could not create the 3D viewport.");
+        setLoadState({ status: "mounting", progress: latestProgress, error: null });
+
+        const mountingStartedAt = performance.now();
+        let readyPlayer: ReplayPlayer | null = null;
+        const mutation = enqueuePlayerMutation(playerMutationRef, async () => {
+          if (generation !== generationRef.current || controller.signal.aborted) return;
+          const currentPlayer = playerRef.current;
+          if (currentPlayer) {
+            await withTimeout(
+              runtime.replaceRuntimeReplay(
+                currentPlayer,
+                prepared,
+                parsed.replay,
+                tactical,
+              ),
+              REPLAY_REPLACE_TIMEOUT_MS,
+              "Replay replacement",
+            );
+            // A stale replacement leaves the current instance alive so the
+            // queued selection can reuse the same canvas and renderer.
+            if (generation !== generationRef.current || controller.signal.aborted) return;
+            readyPlayer = currentPlayer;
+            return;
+          }
+
+          const candidate = runtime.createRuntimePlayer(
+            viewport,
+            prepared,
+            parsed.replay,
+            tactical,
+          );
+          try {
+            await withTimeout(
+              candidate.ready,
+              PLAYER_READY_TIMEOUT_MS,
+              "3D player startup",
+              controller.signal,
+            );
+          } catch (error) {
+            candidate.destroy();
+            throw error;
+          }
+          if (generation !== generationRef.current || controller.signal.aborted) {
+            candidate.destroy();
+            return;
+          }
+          playerRef.current = candidate;
+          readyPlayer = candidate;
+        });
+        await mutation;
+        mountingMs = performance.now() - mountingStartedAt;
+        if (!readyPlayer || generation !== generationRef.current) return;
+
+        const player: ReplayPlayer = readyPlayer;
+        const finalHeapBytes = usedHeapBytes();
+        const loadMetrics: ReplayLoadMetrics = {
+          startedAt,
+          source,
+          fileBytes: file.size,
+          motionBytes: parsed.motionBuffer.byteLength,
+          readingMs,
+          cacheMs,
+          parsingMs,
+          runtimeImportMs,
+          preparingMs,
+          mountingMs,
+          totalMs: performance.now() - startedAt,
+          heapDeltaBytes:
+            initialHeapBytes !== null && finalHeapBytes !== null
+              ? finalHeapBytes - initialHeapBytes
+              : null,
+        };
         viewport.dataset.motionFormat = "float32";
         viewport.dataset.motionBytes = String(parsed.motionBuffer.byteLength);
         viewport.dataset.motionSourceBytes = String(
@@ -289,111 +387,18 @@ export function useReplaySession(
         viewport.dataset.motionSamples = String(
           parsed.motionDescriptor.ball.count +
             parsed.motionDescriptor.players.reduce(
-              (total, player) => total + player.motion.count,
+              (total, entry) => total + entry.motion.count,
               0,
             ),
         );
         viewport.dataset.cameraLookSamples = String(
           parsed.motionDescriptor.players.reduce(
-            (total, player) => total + player.look.count,
+            (total, entry) => total + entry.look.count,
             0,
           ),
         );
-        let player: ReplayPlayer | null = null;
-        let createdPlayer = false;
-        let skipped = false;
-        const previousMutation = playerMutationRef.current;
-        const mutation = previousMutation.catch(() => {}).then(async () => {
-          // A newer selection may have already superseded this one while it
-          // sat behind `previousMutation` — never touch the shared player.
-          if (generation !== generationRef.current) {
-            skipped = true;
-            return;
-          }
-          player = playerRef.current;
-          createdPlayer = !player;
-          if (player) {
-            await player.replaceReplay(asSubtrActorPlayer(adapter), parsed.replay, {
-              currentTime: 0,
-              preservePlayback: false,
-            });
-            enableBinaryAdapterSampling(player);
-            (
-              player
-                .getPlugins()
-                .find(
-                  (plugin) => plugin.id === "analysis-overlay",
-                ) as AnalysisOverlayPlugin | undefined
-            )?.setDataset(analysis);
-            (
-              player
-                .getPlugins()
-                .find(
-                  (plugin) => plugin.id === "replay-audio",
-                ) as ReplayAudioPlugin | undefined
-            )?.setReplayData(parsed.replay, tactical.contacts);
-          } else {
-            player = new engine.ReplayPlayer(
-              viewport,
-              asSubtrActorPlayer(adapter),
-              {
-              assetBase: import.meta.env.BASE_URL,
-              autoplay: false,
-              loop: false,
-              effects: false,
-              environment: false,
-              motionInterpolation: "linear",
-              motionSmoothing: false,
-              initialSkipPostGoalTransitionsEnabled: true,
-              plugins: [
-                engine.createCameraPlugin(),
-                createTextureCompressionPlugin(),
-                createRecordedCameraLookPlugin(),
-                // Stabilize the final recorded look, not the stock pose before
-                // replay yaw/pitch has been applied.
-                createFlickCameraStabilizerPlugin(),
-                createCameraCollisionPlugin(),
-                createLightweightBoostPadsPlugin(),
-                createReplayAudioPlugin(parsed.replay, tactical.contacts),
-                createAdaptivePlayerOverlayPlugin(),
-                createAutomaticLodPlugin(),
-                createCulledBoostTrailsPlugin(),
-                createRocketLeagueFieldPlugin(),
-                createStadiumLodPlugin(),
-                createStadiumAppearancePlugin(),
-                createBakedLightingPlugin(),
-                createCarPbrMaterialsPlugin(),
-                createBallAndGrassPbrPlugin(),
-                createMaterialLodPlugin(),
-                createContactShadowsPlugin(),
-                createNearbyShadowsPlugin(),
-                createAnalysisOverlayPlugin(analysis),
-                createPostProcessingPlugin(),
-                engine.createScoredTextPlugin(),
-              ],
-              },
-              parsed.replay,
-            );
-            enableBinaryAdapterSampling(player);
-            performanceControllerRef.current = installPlayerPerformanceController(
-              player,
-              viewport,
-              quality,
-              advancedSettings,
-            );
-            playerRef.current = player;
-            await player.ready;
-          }
-        });
-        playerMutationRef.current = mutation;
-        await mutation;
-        if (skipped || !player) return;
-        const readyPlayer: ReplayPlayer = player;
+        publishReplayLoadMetrics(viewport, loadMetrics);
         performanceControllerRef.current?.invalidate();
-        if (generation !== generationRef.current) {
-          if (createdPlayer) readyPlayer.destroy();
-          return;
-        }
 
         let lastPublishedAt = 0;
         let lastPlaying = false;
@@ -401,18 +406,20 @@ export function useReplaySession(
         let lastCameraSignature = "";
         const metadata = getReplayMetadata(parsed.motionDescriptor.rawMeta, item);
         const publish = (snapshot: PlayerSnapshot) => {
+          if (generation !== generationRef.current || !mountedRef.current) return;
           setSession({
-            player: readyPlayer,
+            player,
             replay: parsed.replay,
             metadata,
             snapshot,
-            analysis,
+            analysis: prepared.analysis,
             tactical,
             report,
             rotations,
+            loadMetrics,
           });
         };
-        unsubscribeRef.current = readyPlayer.subscribe((snapshot: PlayerSnapshot) => {
+        unsubscribeRef.current = player.subscribe((snapshot: PlayerSnapshot) => {
           const now = performance.now();
           const stateChanged =
             snapshot.playing !== lastPlaying ||
@@ -435,17 +442,108 @@ export function useReplaySession(
           }
         });
 
-        publish(readyPlayer.getSnapshot() ?? initialSnapshot(parsed.replay));
+        publish(player.getSnapshot() ?? initialSnapshot(parsed.replay));
         setLoadState({ status: "ready", progress: null, error: null });
+        viewport.dataset.renderProfile = "enhanced";
+        // Cap resolution/frame rate immediately. The controller is refreshed
+        // after deferred visual plugins arrive so it can control their LODs.
+        performanceControllerRef.current ??=
+          installPlayerPerformanceController(
+            player,
+            viewport,
+            quality,
+            advancedSettings,
+          );
+        const visualStartedAt = performance.now();
+        void runtime
+          .loadRuntimeEnhancer()
+          .then((installVisualPlugins) => {
+            const enhancement = enqueuePlayerMutation(
+              playerMutationRef,
+              async () => {
+                if (
+                  generation !== generationRef.current ||
+                  playerRef.current !== player ||
+                  !mountedRef.current
+                ) {
+                  return;
+                }
+                const needsControllerRefresh = !player
+                  .getPlugins()
+                  .some((plugin) => plugin.id === "analysis-overlay");
+                await installVisualPlugins(
+                  player,
+                  prepared.analysis,
+                  () =>
+                    generation === generationRef.current &&
+                    playerRef.current === player &&
+                    mountedRef.current,
+                );
+                if (
+                  generation !== generationRef.current ||
+                  playerRef.current !== player ||
+                  !mountedRef.current
+                ) {
+                  return;
+                }
+                if (needsControllerRefresh) {
+                  performanceControllerRef.current?.dispose();
+                  performanceControllerRef.current =
+                    installPlayerPerformanceController(
+                      player,
+                      viewport,
+                      quality,
+                      advancedSettings,
+                    );
+                }
+                performanceControllerRef.current?.setQuality(quality);
+                performanceControllerRef.current?.setAdvancedSettings(advancedSettings);
+                performanceControllerRef.current?.invalidate();
+                publishVisualEnhancementMetrics(
+                  viewport,
+                  performance.now() - visualStartedAt,
+                );
+              },
+            );
+            return enhancement;
+          })
+          .catch((error: unknown) => {
+            if (generation !== generationRef.current) return;
+            viewport.dataset.visualEnhancementError =
+              error instanceof Error ? error.message : "unknown";
+            if (playerRef.current === player && !performanceControllerRef.current) {
+              performanceControllerRef.current = installPlayerPerformanceController(
+                player,
+                viewport,
+                quality,
+                advancedSettings,
+              );
+            }
+            console.warn("Replay visual enhancement failed", error);
+          });
       } catch (error) {
-        if (generation !== generationRef.current) return;
-        disposePlayer();
+        if (
+          isAbortError(error) ||
+          controller.signal.aborted ||
+          generation !== generationRef.current
+        ) {
+          return;
+        }
+        await disposeCurrentPlayer();
+        if (!mountedRef.current || generation !== generationRef.current) return;
+        setSession(null);
         const message =
-          error instanceof Error ? error.message : "No se pudo abrir el replay.";
+          error instanceof Error ? error.message : "Could not open the replay.";
         setLoadState({ status: "error", progress: null, error: message });
       }
     },
-    [advancedSettings, disposePlayer, quality, viewportRef],
+    [
+      advancedSettings,
+      cancelPreloads,
+      disposeCurrentPlayer,
+      quality,
+      viewportRef,
+    ],
   );
 
   return {
@@ -455,6 +553,7 @@ export function useReplaySession(
     loadReplay,
     clear,
     preloadReplay,
+    cancelPreload,
     preloadStates,
   };
 }

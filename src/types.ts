@@ -22,6 +22,7 @@ export type ReplayFileSource =
 export interface ReplayListItem {
   id: string;
   name: string;
+  title?: string;
   size: number;
   lastModified: number;
   source: ReplayFileSource;
@@ -51,6 +52,22 @@ export interface ReplaySession {
   tactical: TacticalAnalysis;
   report: PostMatchReport;
   rotations: RotationAnalysis;
+  loadMetrics: ReplayLoadMetrics;
+}
+
+export interface ReplayLoadMetrics {
+  startedAt: number;
+  source: "cache" | "worker" | "preload";
+  fileBytes: number;
+  motionBytes: number;
+  readingMs: number;
+  cacheMs: number;
+  parsingMs: number;
+  runtimeImportMs: number;
+  preparingMs: number;
+  mountingMs: number;
+  totalMs: number;
+  heapDeltaBytes: number | null;
 }
 
 export interface ReplayMetadata {

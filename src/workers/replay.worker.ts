@@ -130,6 +130,7 @@ workerScope.onmessage = async (event: MessageEvent<LoadMessage>) => {
       normalizedReplay.timelineEvents,
       rotationAnalysis,
       normalizedReplay.boostPads,
+      competitiveAnalysis.shotDanger,
     );
     // `replay.boostPads` is stripped below (see comment) before the client
     // ever sees it, so anything the UI needs from pad pickups has to be
@@ -137,6 +138,7 @@ workerScope.onmessage = async (event: MessageEvent<LoadMessage>) => {
     const boostEfficiency = computeBoostEfficiency(
       normalizedReplay.boostPads,
       analysisDataset,
+      tacticalAnalysis,
     );
     const tacticalTimelineEvents = tacticalAnalysis.events.map((event) => ({
       id: event.id,
@@ -182,21 +184,23 @@ workerScope.onmessage = async (event: MessageEvent<LoadMessage>) => {
         frames: [],
       })),
     };
-    const replayBytes = new TextEncoder().encode(JSON.stringify(replay));
-    const motionDescriptorBytes = new TextEncoder().encode(
-      JSON.stringify(binaryMotion.descriptor),
-    );
+    // `replay` and the motion descriptor are plain JSON-safe data (no
+    // functions, no huge per-frame arrays — those were stripped above), so
+    // structured clone carries them to the main thread with no encode/decode
+    // step. JSON is only needed later, lazily, when persisting to IndexedDB
+    // (see `serializeReplayForCache` in parseReplay.ts).
     workerScope.postMessage(
       {
         type: "done",
-        replayBuffer: replayBytes.buffer,
+        replay,
         motionBuffer: binaryMotion.buffer,
-        motionDescriptorBuffer: motionDescriptorBytes.buffer,
+        motionDescriptor: binaryMotion.descriptor,
+        analysisDataset,
       },
       [
-        replayBytes.buffer,
         binaryMotion.buffer,
-        motionDescriptorBytes.buffer,
+        analysisDataset.ball.buffer,
+        ...analysisDataset.players.map((player) => player.samples.buffer),
       ],
     );
   } catch (error) {

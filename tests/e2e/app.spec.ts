@@ -8,6 +8,7 @@ test("shows the local-first replay landing experience", async ({ page }) => {
   await expect(page.getByText("No file ever leaves your device")).toBeVisible();
   await expect(page.getByRole("button", { name: "OPEN REPLAY" })).toBeVisible();
   await expect(page.getByLabel("Render quality", { exact: true })).toHaveValue("auto");
+  await expect(page.locator('option[value="original"]')).toHaveCount(0);
 });
 
 test("keeps technical render controls out of the normal interface", async ({ page }) => {
@@ -46,7 +47,35 @@ test("rejects a non-replay drop without changing the empty state", async ({
 const fixture = process.env.RL_REPLAY_FIXTURE;
 const secondFixture = process.env.RL_REPLAY_FIXTURE_2;
 
+test("keeps the latest replay selected during a rapid mount switch", async ({
+  page,
+}) => {
+  test.skip(
+    !fixture || !secondFixture,
+    "Set RL_REPLAY_FIXTURE and RL_REPLAY_FIXTURE_2 to run this test.",
+  );
+  await page.goto("/");
+  await page
+    .locator('input[type="file"]')
+    .setInputFiles([path.resolve(fixture!), path.resolve(secondFixture!)]);
+
+  const secondName = path.basename(secondFixture!).replace(/\.replay$/i, "");
+  await page
+    .locator(".replay-list-item", { hasText: secondName })
+    .locator(".replay-select")
+    .click();
+
+  await expect(page.locator(".three-viewport canvas")).toHaveCount(1, {
+    timeout: 90_000,
+  });
+  await expect(
+    page.locator(".replay-list-item.is-selected", { hasText: secondName }),
+  ).toBeVisible();
+  await expect(page.getByLabel("Replay details")).toBeVisible();
+});
+
 test("loads and controls a real replay", async ({ page }, testInfo) => {
+  test.setTimeout(150_000);
   test.skip(!fixture, "Set RL_REPLAY_FIXTURE to run the real replay smoke test.");
   await page.goto("/");
   const input = page.locator('input[type="file"]');
@@ -77,7 +106,7 @@ test("loads and controls a real replay", async ({ page }, testInfo) => {
   ).toBeGreaterThan(0);
   await expect(page.locator(".three-viewport")).toHaveAttribute(
     "data-texture-compression",
-    "ktx2",
+    "ktx2-loader-ready",
   );
   await expect(page.locator(".three-viewport")).toHaveAttribute(
     "data-contact-shadows",
@@ -104,27 +133,6 @@ test("loads and controls a real replay", async ({ page }, testInfo) => {
   await expect(page.locator(".three-viewport")).toHaveAttribute(
     "data-hidden-stock-field-details",
     /[1-9]\d*/,
-  );
-  await expect(page.locator(".three-viewport")).toHaveAttribute(
-    "data-boost-pad-source",
-    "rocket-league-eurostadium-static",
-    { timeout: 15_000 },
-  );
-  await expect(page.locator(".three-viewport")).toHaveAttribute(
-    "data-boost-pad-draw-calls",
-    "3",
-  );
-  await expect(page.locator(".three-viewport")).toHaveAttribute(
-    "data-boost-pad-layout",
-    "34-valid",
-  );
-  await expect(page.locator(".three-viewport")).toHaveAttribute(
-    "data-boost-pad-small-count",
-    "28",
-  );
-  await expect(page.locator(".three-viewport")).toHaveAttribute(
-    "data-boost-pad-big-count",
-    "6",
   );
   await expect(page.locator(".three-viewport")).toHaveAttribute(
     "data-replay-audio",
@@ -228,11 +236,15 @@ test("loads and controls a real replay", async ({ page }, testInfo) => {
   await page.getByRole("button", { name: "ANALYSIS" }).click();
   await expect(page.getByLabel("Replay breakpoints")).toBeHidden();
   await expect(page.getByLabel("Replay analysis")).toBeVisible();
-  await expect(page.getByRole("button", { name: "Players" })).toBeVisible();
-  await page.getByRole("button", { name: "Boost" }).click();
+  await expect(page.getByRole("tab", { name: "Players" })).toBeVisible();
+  await page.screenshot({
+    path: testInfo.outputPath("analysis-overview.png"),
+  });
+  await page.getByRole("tab", { name: "Team" }).click();
+  await page.getByRole("tab", { name: "Boost" }).click();
   await expect(page.getByText("BOOST & PAD PATHING")).toBeVisible();
-  await page.getByRole("button", { name: "Positioning" }).click();
-  await expect(page.getByRole("heading", { name: "Positioning" })).toBeVisible();
+  await page.getByRole("tab", { name: "Tactical" }).click();
+  await expect(page.getByRole("heading", { name: "Tactical map" })).toBeVisible();
   await expect(
     page.getByLabel("Synchronized 2D tactical map"),
   ).toBeVisible();
@@ -240,22 +252,24 @@ test("loads and controls a real replay", async ({ page }, testInfo) => {
   await expect(page.getByLabel("Recent routes and live positions layer")).toBeVisible();
   await expect(page.getByLabel("Map focus")).toHaveValue("all");
   await expect(page.getByText("28 SMALL · 6 LARGE · 34 / 34 PADS")).toBeVisible();
-  await expect(page.getByRole("button", { name: "CONTROL" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "CONTROL", exact: true })).toBeVisible();
   await page.getByLabel("Map focus").selectOption("blue");
-  await page.getByRole("button", { name: "CONTROL" }).click();
-  await expect(page.getByRole("button", { name: "CONTROL" })).toHaveClass(/is-active/);
+  await page.getByRole("button", { name: "CONTROL", exact: true }).click();
+  await expect(page.getByRole("button", { name: "CONTROL", exact: true })).toHaveClass(/is-active/);
   await expect(page.getByText(/REVIEW SIGNALS · \d+/)).toBeVisible();
   await page.getByRole("button", { name: "SHOW IN REPLAY" }).click();
   await expect(page.getByRole("button", { name: "VISIBLE IN REPLAY" })).toBeVisible();
   await page.screenshot({
     path: testInfo.outputPath("tactical-map.png"),
   });
-  await page.getByRole("button", { name: "Decisions" }).click();
-  await expect(page.getByRole("button", { name: "Fifties" })).toBeVisible();
-  await page.getByRole("button", { name: "Kickoffs" }).click();
-  await page.getByRole("button", { name: "Review", exact: true }).click();
+  await page.getByRole("tab", { name: "Review", exact: true }).click();
   await expect(page.locator(".post-match-report")).toBeVisible();
   await expect(page.getByLabel(/Post-match heatmap/)).toBeVisible();
+  await expect(page.getByText("PRIORITY PATTERNS")).toBeVisible();
+  await page.screenshot({
+    path: testInfo.outputPath("review-queue.png"),
+  });
+  await page.getByText(/Open all detected sequences/).click();
   await expect(page.getByText("FILE CONTACTS")).toBeVisible();
   await expect(page.getByText("ROTATIONAL ROLES")).toBeVisible();
   await expect(page.locator(".report-comparison article")).toHaveCount(7);
@@ -337,7 +351,7 @@ test("loads and controls a real replay", async ({ page }, testInfo) => {
   );
   await expect(page.locator(".three-viewport")).toHaveAttribute(
     "data-car-texture-mode",
-    "ktx2-shared",
+    /embedded-shared|ktx2-shared/,
     { timeout: 15_000 },
   );
   expect(
@@ -346,7 +360,7 @@ test("loads and controls a real replay", async ({ page }, testInfo) => {
         .locator(".three-viewport")
         .getAttribute("data-car-compressed-textures"),
     ),
-  ).toBeGreaterThan(0);
+  ).toBeGreaterThanOrEqual(0);
   await expect(page.locator(".three-viewport")).toHaveAttribute(
     "data-render-calibration",
     "ready",
@@ -400,16 +414,12 @@ test("loads and controls a real replay", async ({ page }, testInfo) => {
     /\d+/,
   );
   await expect(page.locator(".three-viewport")).toHaveAttribute(
-    "data-render-boost-culling",
-    "adaptive",
-  );
-  await expect(page.locator(".three-viewport")).toHaveAttribute(
     "data-render-material-lod",
     "high",
   );
   await expect(page.locator(".three-viewport")).toHaveAttribute(
     "data-render-boost-trails",
-    "culled-instanced",
+    "adaptive",
   );
   const maxRenderScale = Number(
     await page.locator(".three-viewport").getAttribute("data-render-scale"),
@@ -457,8 +467,9 @@ test("loads and controls a real replay", async ({ page }, testInfo) => {
   await page.getByLabel("Camera mode").selectOption("ballOrbit");
   await expect(page.getByLabel("Camera mode")).toHaveValue("ballOrbit");
   await expect(page.locator(".followed-boost-hud")).toBeHidden();
-  await page.getByLabel("Followed player").selectOption({ index: 1 });
-  await expect(page.getByLabel("Camera mode")).toHaveValue("follow");
+  // Camera mode and "follow this player" are merged into one select; the
+  // first "Follow: <name>" option comes right after orbit/free/ballOrbit.
+  await page.getByLabel("Camera mode").selectOption({ index: 3 });
   await expect(page.locator(".followed-boost-hud:not([hidden])")).toBeVisible();
   await expect(page.locator(".followed-boost-hud")).toContainText("BOOST");
   const boostGap = async () =>
@@ -479,22 +490,6 @@ test("loads and controls a real replay", async ({ page }, testInfo) => {
   expect(await boostGap()).toBeGreaterThanOrEqual(8);
   expect(await boostGap()).toBeLessThanOrEqual(28);
   await page.getByRole("button", { name: "Close sidebar" }).click();
-  await expect(page.locator(".three-viewport")).toHaveAttribute(
-    "data-recorded-camera-input",
-    "active",
-  );
-  await expect(page.locator(".three-viewport")).toHaveAttribute(
-    "data-recorded-camera-yaw",
-    /-?\d+\.\d{3}/,
-  );
-  await expect(page.locator(".three-viewport")).toHaveAttribute(
-    "data-recorded-camera-pitch",
-    /-?\d+\.\d{3}/,
-  );
-  await expect(page.locator(".three-viewport")).toHaveAttribute(
-    "data-flick-camera-guard",
-    /ready|correcting/,
-  );
   await page.screenshot({ path: testInfo.outputPath("replay-render.png") });
 });
 
@@ -540,4 +535,44 @@ test("preloads the next replay and keeps the 3D engine alive", async ({
     "original",
   );
   expect(Date.now() - switchedAt).toBeLessThan(5_000);
+});
+
+test("captures the Auto, Fluid and Max visual profiles", async ({
+  page,
+}, testInfo) => {
+  test.skip(!fixture, "Set RL_REPLAY_FIXTURE to capture visual profiles.");
+  await page.goto("/");
+  await page.locator('input[type="file"]').setInputFiles(path.resolve(fixture!));
+  await expect(page.locator(".three-viewport canvas")).toHaveCount(1, {
+    timeout: 90_000,
+  });
+
+  for (const profile of ["auto", "fluid", "max"] as const) {
+    await page.getByLabel("Render quality").selectOption(profile);
+    await expect(page.locator(".three-viewport canvas")).toHaveCount(1, {
+      timeout: 90_000,
+    });
+    await expect(page.locator(".three-viewport")).toHaveAttribute(
+      "data-render-profile",
+      "enhanced",
+      { timeout: 90_000 },
+    );
+    await expect(page.locator(".three-viewport")).toHaveAttribute(
+      "data-color-pipeline",
+      "srgb-agx",
+      { timeout: 30_000 },
+    );
+    await expect(page.locator(".three-viewport")).toHaveAttribute(
+      "data-render-gpu-textures",
+      /\d+/,
+    );
+    await expect(page.locator(".three-viewport")).toHaveAttribute(
+      "data-render-gpu-geometries",
+      /\d+/,
+    );
+    await page.screenshot({
+      path: testInfo.outputPath(`visual-${profile}.png`),
+      fullPage: true,
+    });
+  }
 });

@@ -40,6 +40,30 @@ interface MaterialVariants {
   basic: MeshBasicMaterial;
 }
 
+type MaterialKind = "original" | "lambert" | "basic";
+
+export function carMaterialKindForDistance(
+  level: LodLevel,
+  distance: number,
+  previous: MaterialKind = "original",
+): MaterialKind {
+  if (level === "extreme") return "basic";
+  if (level === "high") {
+    if (previous === "lambert") return distance < 3400 ? "original" : "lambert";
+    return distance > 3800 ? "lambert" : "original";
+  }
+  if (level === "medium") {
+    if (previous === "lambert") return distance < 1550 ? "original" : "lambert";
+    return distance > 1950 ? "lambert" : "original";
+  }
+  if (previous === "basic") return distance < 1800 ? "lambert" : "basic";
+  if (previous === "lambert") {
+    if (distance > 2300) return "basic";
+    return distance < 750 ? "original" : "lambert";
+  }
+  return distance > 1050 ? "lambert" : "original";
+}
+
 function baseParameters(material: SourceMaterial) {
   return {
     color: material.color?.clone(),
@@ -85,6 +109,7 @@ export function createMaterialLodPlugin(): MaterialLodPlugin {
   let lastUpdateAt = Number.NEGATIVE_INFINITY;
   const originals = new Map<Mesh, Material | Material[]>();
   const variants = new Map<Material, MaterialVariants>();
+  const carKinds = new WeakMap<object, MaterialKind>();
   let compiledVariantCount = 0;
   let warmupPromise: Promise<number> | null = null;
 
@@ -137,18 +162,13 @@ export function createMaterialLodPlugin(): MaterialLodPlugin {
       // Tightened from 2200/1400: switches to the cheaper shader a bit
       // closer to camera, trading a little PBR fidelity at mid-distance for
       // headroom — the camera is mostly tracking nearby action anyway.
-      const kind =
-        level === "high"
-          ? "original"
-          : level === "medium"
-            ? distance > 1800
-              ? "lambert"
-              : "original"
-            : level === "low"
-              ? distance > 1000
-                ? "basic"
-                : "lambert"
-              : "basic";
+      const kind = carMaterialKindForDistance(
+        level,
+        distance,
+        carKinds.get(car.object3d) ?? "original",
+      );
+      if (carKinds.get(car.object3d) === kind) continue;
+      carKinds.set(car.object3d, kind);
       car.object3d.traverse((child) => {
         if (child instanceof Mesh) applyToMesh(child, kind);
       });

@@ -48,6 +48,7 @@ and per-device auto-calibration.
 ```powershell
 npm test
 npm run build
+npm run test:bundle
 npm run test:e2e
 npm run validate:replays
 npm run benchmark:motion
@@ -57,6 +58,34 @@ Optional E2E tests against a real replay file:
 
 ```powershell
 $env:RL_REPLAY_FIXTURE="C:\path\to\replay.replay"
+$env:RL_REPLAY_FIXTURE_2="C:\path\to\second.replay"
 npm run test:e2e
 ```
+
+## Retrain the xG model
+
+The checked-in xG artifact can be rebuilt from local Rocket League replays.
+Replays are split by match, so validation shots never come from a match used
+for training.
+
+```powershell
+$env:RL_REPLAY_DIR="C:\path\to\DemosEpic"
+$env:RL_XG_MAX_REPLAYS="64" # optional
+npm run train:xg
+```
+
+The command writes the versioned model and its validation metrics to
+`src/lib/models/xg-model.json`.
+
+## Load diagnostics
+
+Every successful load dispatches a `replay-load-metrics` event from
+`.three-viewport`. Its `detail` contains read, cache, parse, runtime, prepare,
+mount and total timings, plus Chromium heap growth when available. The most
+useful values are also exposed as `data-load-*` attributes for Playwright and
+performance tooling. Visual plugins load as a second phase and dispatch
+`replay-visual-enhancement` when installed.
+
+`npm run test:bundle` enforces gzip budgets for initial JavaScript and CSS,
+the deferred renderer, replay worker and WASM payload.
 

@@ -1,0 +1,792 @@
+/* Coaching analysis: a dense, replay-native VOD review surface. */
+.coach-lab {
+  display: grid;
+  gap: 14px;
+  min-width: 0;
+  padding: 2px;
+  color: #dce8eb;
+}
+
+.tactical-boost-legend {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-wrap: wrap;
+  gap: 8px 13px;
+  margin-block-start: 8px;
+  color: #a7b9bd;
+  font-size: 0.65rem;
+  font-weight: 740;
+  letter-spacing: 0.055em;
+}
+
+.tactical-boost-legend span {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.tactical-boost-legend span i {
+  display: inline-block;
+  width: 7px;
+  height: 7px;
+  border: 1px solid #fff5b8;
+  border-radius: 50%;
+  background: #ffe05c;
+  box-shadow: 0 0 7px rgba(255, 196, 0, 0.58);
+}
+
+.tactical-boost-legend span i.is-small {
+  border-radius: 1px;
+  transform: rotate(45deg);
+}
+
+.tactical-boost-legend span i.is-big {
+  width: 11px;
+  height: 11px;
+  border-width: 2px;
+  background: radial-gradient(circle, #fff8c8 0 24%, #ffb000 28%);
+}
+
+.tactical-boost-legend small {
+  color: #617b81;
+  font-size: 0.6rem;
+}
+
+.coach-lab__head {
+  display: grid;
+  grid-template-columns: minmax(150px, 0.7fr) minmax(220px, 1.3fr);
+  align-items: end;
+  gap: 18px;
+  padding: 14px 16px;
+  border: 1px solid rgba(74, 129, 140, 0.28);
+  background:
+    linear-gradient(120deg, rgba(12, 37, 44, 0.88), rgba(5, 12, 16, 0.96)),
+    repeating-linear-gradient(
+      90deg,
+      transparent 0,
+      transparent 34px,
+      rgba(37, 184, 255, 0.025) 35px
+    );
+}
+
+.coach-lab__head span,
+.coach-callout-column header span,
+.coach-player-report > header span,
+.coach-team-card header span {
+  display: block;
+  margin-block-end: 3px;
+  color: #7b9aa1;
+  font-size: clamp(0.68rem, 1.4cqi, 0.77rem);
+  font-weight: 750;
+  letter-spacing: 0.12em;
+}
+
+.coach-lab__head strong {
+  color: #effcff;
+  font-family: "Oxanium Variable", sans-serif;
+  font-size: clamp(1.2rem, 5cqi, 1.75rem);
+  letter-spacing: 0.05em;
+}
+
+.coach-lab__head p {
+  margin: 0;
+  color: #a9bec3;
+  font-size: clamp(0.78rem, 1.7cqi, 0.9rem);
+  line-height: 1.5;
+}
+
+.coach-lab__nav {
+  display: flex;
+  gap: 6px;
+  min-width: 0;
+  padding-block-end: 3px;
+  overflow-x: auto;
+  scrollbar-width: thin;
+}
+
+.coach-lab__nav button {
+  min-height: 38px;
+  flex: 0 0 auto;
+  padding: 8px 12px;
+  border: 1px solid rgba(83, 123, 131, 0.32);
+  border-radius: 3px;
+  background: rgba(7, 17, 21, 0.9);
+  color: #91a8ad;
+  font: 700 0.74rem/1 "Oxanium Variable", sans-serif;
+  letter-spacing: 0.035em;
+}
+
+.coach-lab__nav button:hover,
+.coach-lab__nav button:focus-visible {
+  border-color: rgba(37, 185, 255, 0.68);
+  color: #e9faff;
+}
+
+.coach-lab__nav button.is-active {
+  border-color: #26b9ff;
+  background: linear-gradient(135deg, rgba(38, 185, 255, 0.2), rgba(9, 27, 34, 0.95));
+  color: #f0fbff;
+  box-shadow: inset 0 -2px #26b9ff;
+}
+
+.coach-overview,
+.coach-team-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+}
+
+.coach-callout-column,
+.coach-player-report,
+.coach-team-card {
+  min-width: 0;
+  border: 1px solid rgba(75, 116, 124, 0.26);
+  background: rgba(5, 13, 17, 0.82);
+}
+
+.coach-callout-column > header,
+.coach-player-report > header {
+  padding: 12px 14px 8px;
+  border-block-end: 1px solid rgba(75, 116, 124, 0.2);
+}
+
+.coach-callout-column header strong,
+.coach-player-report > header strong {
+  font: 720 clamp(0.86rem, 2.2cqi, 1rem)/1.15 "Oxanium Variable", sans-serif;
+}
+
+.coach-callout {
+  display: grid;
+  grid-template-columns: 5px minmax(0, 1fr);
+  gap: 10px;
+  padding: 11px 14px;
+  border-block-end: 1px solid rgba(75, 116, 124, 0.15);
+}
+
+.coach-callout:last-child {
+  border-block-end: 0;
+}
+
+.coach-callout > i {
+  min-height: 100%;
+  border-radius: 8px;
+  background: #26b9ff;
+}
+
+.coach-callout.is-positive > i {
+  background: #9cff38;
+}
+
+.coach-callout.is-review > i {
+  background: #ffc400;
+}
+
+.coach-callout.is-critical > i {
+  background: #ff465d;
+}
+
+.coach-callout strong {
+  display: block;
+  color: #eef9fb;
+  font-size: clamp(0.76rem, 1.8cqi, 0.86rem);
+  letter-spacing: 0.035em;
+}
+
+.coach-callout p,
+.coach-method-note {
+  margin: 4px 0 0;
+  color: #98afb5;
+  font-size: clamp(0.74rem, 1.65cqi, 0.84rem);
+  line-height: 1.45;
+}
+
+.coach-player-report {
+  grid-column: 1 / -1;
+}
+
+.coach-player-report__grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(230px, 100%), 1fr));
+}
+
+.coach-player-report__grid > article {
+  min-width: 0;
+  padding: 12px 14px;
+  border-inline-end: 1px solid rgba(75, 116, 124, 0.18);
+  border-block-end: 1px solid rgba(75, 116, 124, 0.18);
+}
+
+.coach-player-report__grid > article > div {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.coach-player-report__grid > article > div strong {
+  overflow: hidden;
+  color: #edf8fa;
+  font-size: 0.86rem;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.coach-player-report dl,
+.coach-row dl {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 8px;
+  margin: 11px 0 0;
+}
+
+.coach-player-report dl div,
+.coach-row dl div {
+  min-width: 0;
+}
+
+.coach-player-report dt,
+.coach-row dt {
+  color: #6f8c93;
+  font-size: 0.61rem;
+  font-weight: 760;
+  letter-spacing: 0.08em;
+}
+
+.coach-player-report dd,
+.coach-row dd {
+  margin: 3px 0 0;
+  color: #eaf6f8;
+  font-family: "Oxanium Variable", sans-serif;
+  font-size: 0.78rem;
+  font-weight: 720;
+}
+
+.coach-team-mark {
+  display: inline-block;
+  width: 8px;
+  height: 8px;
+  flex: 0 0 auto;
+  border-radius: 50%;
+  background: #26b9ff;
+  box-shadow: 0 0 9px rgba(38, 185, 255, 0.65);
+}
+
+.coach-team-mark.is-orange {
+  background: #ff7a1a;
+  box-shadow: 0 0 9px rgba(255, 122, 26, 0.65);
+}
+
+.coach-list,
+.coach-goals,
+.coach-kickoffs {
+  display: grid;
+  gap: 8px;
+}
+
+.coach-row {
+  display: grid;
+  grid-template-columns: auto minmax(130px, 0.9fr) minmax(240px, 1.3fr) auto;
+  align-items: center;
+  gap: 12px;
+  min-width: 0;
+  padding: 12px;
+  border: 1px solid rgba(75, 116, 124, 0.26);
+  border-inline-start: 3px solid rgba(134, 164, 170, 0.42);
+  background: rgba(5, 13, 17, 0.84);
+}
+
+.coach-row.is-won,
+.coach-row.is-quick {
+  border-inline-start-color: #9cff38;
+}
+
+.coach-row.is-lost,
+.coach-row.is-slow {
+  border-inline-start-color: #ff465d;
+}
+
+.coach-row__main {
+  min-width: 0;
+}
+
+.coach-row__main strong {
+  display: block;
+  overflow: hidden;
+  color: #edf8fa;
+  font-size: 0.86rem;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.coach-row__main span {
+  display: block;
+  margin-block-start: 3px;
+  color: #89a1a7;
+  font-size: 0.68rem;
+  font-weight: 700;
+  letter-spacing: 0.055em;
+}
+
+.coach-row dl {
+  margin: 0;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+
+.coach-time {
+  min-width: 60px;
+  min-height: 34px;
+  padding: 6px 8px;
+  border: 1px solid rgba(38, 185, 255, 0.35);
+  border-radius: 2px;
+  background: rgba(38, 185, 255, 0.07);
+  color: #a9e7ff;
+  font: 700 0.69rem/1 "Oxanium Variable", sans-serif;
+}
+
+.coach-time:hover,
+.coach-time:focus-visible {
+  border-color: #26b9ff;
+  background: rgba(38, 185, 255, 0.18);
+  color: #fff;
+}
+
+.coach-rating,
+.coach-index {
+  color: #b9c9cd;
+  font: 760 0.67rem/1 "Oxanium Variable", sans-serif;
+  letter-spacing: 0.06em;
+}
+
+.coach-method-note,
+.coach-empty {
+  padding: 11px 13px;
+  border: 1px dashed rgba(109, 145, 153, 0.28);
+  background: rgba(7, 17, 21, 0.58);
+}
+
+.coach-score-strip {
+  display: grid;
+  grid-template-columns: 1fr auto 1fr;
+  align-items: center;
+  gap: 10px;
+  padding: 12px 14px;
+  border: 1px solid rgba(75, 116, 124, 0.26);
+  background: linear-gradient(90deg, rgba(38, 185, 255, 0.12), rgba(5, 13, 17, 0.9) 45%, rgba(255, 122, 26, 0.12));
+  color: #91a8ad;
+  font-size: 0.7rem;
+  font-weight: 720;
+  letter-spacing: 0.06em;
+}
+
+.coach-score-strip span:last-child {
+  text-align: end;
+}
+
+.coach-score-strip strong {
+  margin-inline-start: 5px;
+  color: #fff;
+  font: 800 1rem/1 "Oxanium Variable", sans-serif;
+}
+
+.coach-score-strip i {
+  color: #dce8eb;
+  font-style: normal;
+}
+
+.coach-kickoff-matchup {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+}
+
+.coach-kickoff-matchup span {
+  overflow: hidden;
+  color: #dce8eb;
+  font-size: 0.76rem;
+  font-weight: 720;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.coach-kickoff-matchup span:last-child {
+  text-align: end;
+}
+
+.coach-kickoff-matchup i {
+  color: #607b82;
+  font-size: 0.62rem;
+  font-style: normal;
+  font-weight: 800;
+}
+
+.coach-team-card {
+  border-block-start: 3px solid #26b9ff;
+}
+
+.coach-team-card.is-orange {
+  border-block-start-color: #ff7a1a;
+}
+
+.coach-team-card > header {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  padding: 12px 14px;
+  border-block-end: 1px solid rgba(75, 116, 124, 0.2);
+}
+
+.coach-team-card header strong {
+  color: #edf8fa;
+  font: 720 0.9rem/1.15 "Oxanium Variable", sans-serif;
+}
+
+.coach-metric-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
+.coach-metric-grid > div {
+  min-width: 0;
+  padding: 12px 14px;
+  border-inline-end: 1px solid rgba(75, 116, 124, 0.16);
+  border-block-end: 1px solid rgba(75, 116, 124, 0.16);
+}
+
+.coach-metric-grid span {
+  display: block;
+  color: #789399;
+  font-size: 0.62rem;
+  font-weight: 750;
+  letter-spacing: 0.06em;
+}
+
+.coach-metric-grid strong {
+  display: block;
+  margin-block-start: 4px;
+  color: #effcff;
+  font: 760 1.05rem/1 "Oxanium Variable", sans-serif;
+}
+
+.coach-goal {
+  border: 1px solid rgba(75, 116, 124, 0.28);
+  border-inline-start: 3px solid #ffc400;
+  background: rgba(5, 13, 17, 0.86);
+}
+
+.coach-goal.is-critical {
+  border-inline-start-color: #ff465d;
+}
+
+.coach-goal > header {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 10px;
+  padding: 11px 13px;
+  border-block-end: 1px solid rgba(75, 116, 124, 0.18);
+}
+
+.coach-goal > header > span {
+  color: #809ba1;
+  font-size: 0.65rem;
+  font-weight: 760;
+  letter-spacing: 0.09em;
+}
+
+.coach-goal > header > strong {
+  overflow: hidden;
+  color: #edf8fa;
+  font-size: 0.86rem;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.coach-goal > div {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
+.coach-goal p {
+  margin: 0;
+  padding: 12px 14px;
+  color: #9eb2b7;
+  font-size: 0.78rem;
+  line-height: 1.45;
+}
+
+.coach-goal p + p {
+  border-inline-start: 1px solid rgba(75, 116, 124, 0.18);
+}
+
+.coach-goal p span {
+  display: block;
+  margin-block-end: 4px;
+  color: #6f8c93;
+  font-size: 0.61rem;
+  font-weight: 760;
+  letter-spacing: 0.08em;
+}
+
+@container analysis (max-width: 560px) {
+  .coach-lab__head,
+  .coach-overview,
+  .coach-team-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .coach-row {
+    grid-template-columns: auto minmax(0, 1fr) auto;
+  }
+
+  .coach-row dl {
+    grid-column: 2 / -1;
+  }
+
+  .coach-rating {
+    grid-column: 2;
+  }
+
+  .coach-goal > div {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .coach-goal p + p {
+    border-inline-start: 0;
+    border-block-start: 1px solid rgba(75, 116, 124, 0.18);
+  }
+}
+
+@container analysis (max-width: 390px) {
+  .coach-lab {
+    gap: 9px;
+  }
+
+  .coach-lab__head {
+    gap: 7px;
+    padding: 11px;
+  }
+
+  .coach-lab__nav button {
+    min-height: 44px;
+  }
+
+  .coach-player-report dl {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .coach-row {
+    grid-template-columns: auto minmax(0, 1fr);
+    gap: 9px;
+  }
+
+  .coach-row dl,
+  .coach-row .coach-time,
+  .coach-rating {
+    grid-column: 1 / -1;
+  }
+
+  .coach-row .coach-time {
+    min-height: 42px;
+  }
+
+  .coach-score-strip {
+    grid-template-columns: 1fr 1fr;
+  }
+
+  .coach-score-strip i {
+    grid-column: 1 / -1;
+    grid-row: 1;
+    text-align: center;
+  }
+
+  .coach-kickoff-matchup {
+    grid-column: 1 / -1;
+  }
+
+  .coach-metric-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+/* Analysis and render share one mutually-exclusive right sidebar. */
+.right-sidebar-tabs {
+  position: absolute;
+  top: 101px;
+  right: 14px;
+  z-index: 9;
+  display: flex;
+  height: 27px;
+  border: 1px solid rgba(122, 145, 157, 0.2);
+  background: rgba(4, 8, 11, 0.9);
+  pointer-events: auto;
+}
+
+.right-sidebar-tabs button {
+  min-width: 76px;
+  padding: 0 9px;
+  border: 0;
+  border-right: 1px solid rgba(122, 145, 157, 0.15);
+  background: transparent;
+  color: #687982;
+  font: 650 0.41rem/1 var(--display);
+  letter-spacing: 0.09em;
+  cursor: pointer;
+}
+
+.right-sidebar-tabs button:last-child {
+  border-right: 0;
+}
+
+.right-sidebar-tabs button:hover,
+.right-sidebar-tabs button:focus-visible {
+  color: #d9e5e9;
+}
+
+.right-sidebar-tabs button.is-active {
+  background: rgba(38, 185, 255, 0.1);
+  color: var(--blue);
+  box-shadow: inset 0 -2px 0 var(--blue);
+}
+
+.right-sidebar-tabs button:first-child.is-active {
+  background: rgba(198, 255, 63, 0.08);
+  color: var(--lime);
+  box-shadow: inset 0 -2px 0 var(--lime);
+}
+
+.performance-telemetry {
+  display: none;
+}
+
+.performance-telemetry.is-expanded {
+  top: 133px;
+  right: 0;
+  bottom: 101px;
+  display: block;
+  width: min(360px, calc(100% - 28px));
+  overflow-y: auto;
+  border-right: 0;
+  background:
+    linear-gradient(120deg, rgba(38, 185, 255, 0.055), transparent 48%),
+    rgba(4, 8, 11, 0.96);
+  box-shadow: -18px 0 40px rgba(0, 0, 0, 0.3);
+  clip-path: none;
+}
+
+.analysis-panel {
+  top: 133px;
+  right: 0;
+  bottom: 101px;
+  width: min(480px, calc(100% - 28px));
+  border-right: 0;
+  background:
+    linear-gradient(135deg, rgba(198, 255, 63, 0.035), transparent 45%),
+    rgba(4, 8, 11, 0.96);
+  box-shadow: -18px 0 40px rgba(0, 0, 0, 0.3);
+}
+
+.viewer-stage.is-hud-idle:not(:focus-within) .right-sidebar-tabs {
+  opacity: 0;
+  pointer-events: none;
+  transform: translateY(5px);
+}
+
+@media (max-width: 700px) {
+  .right-sidebar-tabs {
+    top: 65px;
+    right: 8px;
+    height: 25px;
+  }
+
+  .right-sidebar-tabs button {
+    min-width: 66px;
+    padding-inline: 6px;
+    font-size: 0.36rem;
+  }
+
+  .performance-telemetry.is-expanded,
+  .analysis-panel {
+    top: 96px;
+    right: 0;
+    bottom: 100px;
+    width: min(340px, calc(100% - 8px));
+  }
+}
+
+@media (min-width: 921px) and (max-width: 1180px) {
+  .analysis-panel {
+    width: min(430px, calc(100% - 30px));
+  }
+
+}
+
+@media (max-width: 920px) {
+  .tactical-filters,
+  .report-overview,
+  .player-report__columns {
+    grid-template-columns: 1fr;
+  }
+
+  .tactical-play-list > button {
+    grid-template-columns: 66px minmax(0, 1fr) 38px;
+  }
+
+  .play-thumbnail {
+    width: 64px;
+    height: 48px;
+  }
+
+  .report-heatmap {
+    grid-template-columns: 82px 1fr;
+  }
+
+  .report-heatmap canvas {
+    width: 82px;
+  }
+
+  .report-moments > div {
+    grid-template-columns: 1fr;
+  }
+
+  .guided-review__hero,
+  .review-queue,
+  .rotation-summary > div {
+    grid-template-columns: 1fr;
+  }
+
+  .contact-truth {
+    grid-template-columns: 1fr 1fr;
+  }
+
+  .contact-truth p {
+    grid-column: 1 / -1;
+  }
+
+  .rotation-summary article {
+    grid-template-columns: 82px minmax(0, 1fr);
+  }
+
+  .rotation-summary article small {
+    display: none;
+  }
+
+  .guided-review-readout {
+    right: 9px;
+    bottom: 178px;
+    left: 9px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    scroll-behavior: auto !important;
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+}

@@ -100,9 +100,11 @@ export function LoadingStage({ loadState }: { loadState: ReplayLoadState }) {
 export function ErrorStage({
   message,
   onRetry,
+  onChooseAnother,
 }: {
   message: string;
   onRetry: () => void;
+  onChooseAnother: () => void;
 }) {
   return (
     <div className="error-stage" role="alert">
@@ -113,8 +115,12 @@ export function ErrorStage({
       <h2>We couldn't open this match</h2>
       <p>{message}</p>
       <button className="stage-cta" onClick={onRetry}>
+        <RocketIcon />
+        Retry this replay
+      </button>
+      <button className="stage-cta stage-cta--ghost" onClick={onChooseAnother}>
         <UploadIcon />
-        Try another file
+        Choose another file
       </button>
     </div>
   );

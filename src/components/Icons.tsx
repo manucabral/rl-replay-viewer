@@ -92,6 +92,13 @@ export const CloseIcon = (props: IconProps) => (
   </IconBase>
 );
 
+export const EditIcon = (props: IconProps) => (
+  <IconBase {...props}>
+    <path d="m4 20 4.2-1 10.6-10.6-3.2-3.2L5 15.8z" />
+    <path d="m13.8 7 3.2 3.2M4 20h5" />
+  </IconBase>
+);
+
 export const ChevronIcon = (props: IconProps) => (
   <IconBase {...props}>
     <path d="m8 10 4 4 4-4" />

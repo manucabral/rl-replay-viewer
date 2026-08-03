@@ -18,6 +18,7 @@ import {
   type PlayerInsight,
 } from "./playerInsights";
 import { isReplayTimeLive } from "./livePlay";
+import { teamExpectedGoals, type ShotDanger } from "./competitiveAnalysis";
 
 export type ReportSignalTone = "positive" | "warning" | "neutral";
 
@@ -663,6 +664,7 @@ export function buildPostMatchReport(
   matchEvents: MatchEvent[],
   _rotations: RotationAnalysis = EMPTY_ROTATION_ANALYSIS,
   boostPads: ReplayBoostPad[] = [],
+  shotDanger: ShotDanger[] = [],
 ): PostMatchReport {
   const goals = matchEvents.filter((event) => event.kind === "goal");
   const score = goals.reduce(
@@ -703,6 +705,28 @@ export function buildPostMatchReport(
         : 1;
   const strengths: ReportSignal[] = [];
   const errors: ReportSignal[] = [];
+  const expectedGoals: [number, number] = [
+    teamExpectedGoals(shotDanger, 0),
+    teamExpectedGoals(shotDanger, 1),
+  ];
+  ([0, 1] as const).forEach((team) => {
+    const delta = score[team] - expectedGoals[team];
+    if (expectedGoals[team] < 0.3) return;
+    const teamLabel = team === 0 ? "Blue" : "Orange";
+    if (delta >= 0.75) {
+      strengths.push({
+        label: `${teamLabel} finishing`,
+        detail: `Scored ${score[team]} goal(s) from ${expectedGoals[team].toFixed(2)} xG — clinical finishing above shot quality`,
+        tone: "positive",
+      });
+    } else if (delta <= -0.75) {
+      errors.push({
+        label: `${teamLabel} finishing`,
+        detail: `Scored ${score[team]} goal(s) from ${expectedGoals[team].toFixed(2)} xG — underperforming shot quality created`,
+        tone: "warning",
+      });
+    }
+  });
   if (possessionLeader !== null) {
     strengths.push({
       label: `${possessionLeader === 0 ? "Blue" : "Orange"} control`,

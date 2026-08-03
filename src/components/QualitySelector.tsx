@@ -20,9 +20,9 @@ export const QualitySelector = memo(function QualitySelector({
           aria-label="Render quality"
         >
           <option value="auto">Auto · Recommended</option>
-          <option value="extreme">Extreme · Performance</option>
-          <option value="fluid">Fluid · HD</option>
-          <option value="max">Max · 1080p</option>
+          <option value="extreme">Performance · Lowest quality</option>
+          <option value="fluid">Balanced · HD</option>
+          <option value="max">Best quality · 1080p</option>
         </select>
         <i aria-hidden="true" />
       </span>

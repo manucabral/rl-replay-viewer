@@ -1,7 +1,7 @@
 import type { LodLevel } from "./automaticLod";
 import type { StadiumLodLevel } from "./stadiumLod";
 
-const PROFILE_PREFIX = "replay-cast-device-profile-v1:";
+const PROFILE_PREFIX = "replay-cast-device-profile-v2:";
 const PROFILE_MAX_AGE_MS = 30 * 24 * 60 * 60 * 1000;
 
 export interface CalibrationSample {
@@ -12,7 +12,7 @@ export interface CalibrationSample {
 }
 
 export interface DeviceRenderProfile {
-  version: 1;
+  version: 2;
   key: string;
   createdAt: number;
   sampleFps: number;
@@ -106,7 +106,7 @@ export function buildDeviceProfile(
   );
 
   return {
-    version: 1,
+    version: 2,
     key,
     createdAt: now,
     sampleFps: Math.round(fps * 10) / 10,
@@ -130,7 +130,7 @@ export function loadDeviceProfile(
     ) as DeviceRenderProfile | null;
     if (
       !profile ||
-      profile.version !== 1 ||
+      profile.version !== 2 ||
       profile.key !== key ||
       !Number.isFinite(profile.startingScale) ||
       now - profile.createdAt > PROFILE_MAX_AGE_MS

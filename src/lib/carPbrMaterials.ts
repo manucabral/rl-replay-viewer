@@ -3,6 +3,7 @@ import {
   CompressedTexture,
   Material,
   Mesh,
+  MeshPhysicalMaterial,
   MeshStandardMaterial,
   type Texture,
 } from "three";
@@ -65,8 +66,26 @@ function materialKey(source: SourceMaterial, kind: SurfaceKind) {
 }
 
 function makePbrMaterial(source: SourceMaterial, kind: SurfaceKind) {
-  const material =
-    source instanceof MeshStandardMaterial
+  const physicalSurface = kind === "paint" || kind === "glass";
+  const material: MeshStandardMaterial =
+    physicalSurface
+      ? new MeshPhysicalMaterial({
+          color: source.color?.clone() ?? new Color(0xffffff),
+          emissive: source.emissive?.clone() ?? new Color(0x000000),
+          map: source.map ?? null,
+          normalMap: source.normalMap ?? null,
+          roughnessMap: source.roughnessMap ?? null,
+          metalnessMap: source.metalnessMap ?? null,
+          aoMap: source.aoMap ?? null,
+          emissiveMap: source.emissiveMap ?? null,
+          alphaMap: source.alphaMap ?? null,
+          alphaTest: source.alphaTest ?? 0,
+          opacity: source.opacity ?? 1,
+          transparent: source.transparent ?? false,
+          side: source.side,
+          vertexColors: source.vertexColors ?? false,
+        })
+      : source instanceof MeshStandardMaterial
       ? source.clone()
       : new MeshStandardMaterial({
           color: source.color?.clone() ?? new Color(0xffffff),
@@ -88,19 +107,28 @@ function makePbrMaterial(source: SourceMaterial, kind: SurfaceKind) {
   material.envMapIntensity = 1.12;
 
   if (kind === "paint") {
-    material.metalness = 0.5;
-    material.roughness = 0.26;
-    material.envMapIntensity = 1.35;
+    material.metalness = 0.28;
+    material.roughness = 0.3;
+    material.envMapIntensity = 1.15;
+    const physical = material as MeshPhysicalMaterial;
+    physical.clearcoat = 0.62;
+    physical.clearcoatRoughness = 0.22;
   } else if (kind === "glass") {
-    material.metalness = 0.05;
-    material.roughness = 0.14;
+    material.metalness = 0;
+    material.roughness = 0.12;
+    material.envMapIntensity = 0.92;
     material.transparent = true;
-    material.opacity = Math.min(material.opacity, 0.48);
+    material.opacity = Math.min(material.opacity, 0.38);
     material.depthWrite = false;
+    const physical = material as MeshPhysicalMaterial;
+    physical.clearcoat = 0.18;
+    physical.clearcoatRoughness = 0.12;
+    physical.transmission = 0.12;
+    physical.thickness = 0.08;
   } else if (kind === "rubber") {
     material.metalness = 0;
-    material.roughness = 0.92;
-    material.envMapIntensity = 0.35;
+    material.roughness = 0.95;
+    material.envMapIntensity = 0.18;
   } else if (kind === "metal") {
     material.metalness = 0.78;
     material.roughness = 0.24;
@@ -125,7 +153,7 @@ export function createCarPbrMaterialsPlugin(): PlayerPlugin {
   const textureSet = new Set<Texture>();
   let compressedTextureCount = 0;
 
-  const pooled = (source: Material, meshName: string, maxAnisotropy: number) => {
+  const pooled = (source: Material, meshName: string) => {
     const typed = source as SourceMaterial;
     const kind = surfaceKind(`${meshName} ${source.name}`);
     const key = materialKey(typed, kind);
@@ -149,39 +177,41 @@ export function createCarPbrMaterialsPlugin(): PlayerPlugin {
               compressedTextureCount += 1;
             }
           }
-          texture.anisotropy = maxAnisotropy;
         }
       }
     }
     return material;
   };
 
-  const convertMesh = (mesh: Mesh, maxAnisotropy: number) => {
+  const convertMesh = (mesh: Mesh) => {
     if (originals.has(mesh)) return;
     originals.set(mesh, mesh.material);
     mesh.material = Array.isArray(mesh.material)
       ? mesh.material.map((material) =>
-          pooled(material, mesh.name, maxAnisotropy),
+          pooled(material, mesh.name),
         )
-      : pooled(mesh.material, mesh.name, maxAnisotropy);
+      : pooled(mesh.material, mesh.name);
   };
 
   const update = (context: PlayerRenderContext) => {
-    // Use the hardware's own max — negligible cost on real GPU acceleration.
-    const maxAnisotropy = context.renderer.capabilities.getMaxAnisotropy();
     let exact = 0;
     let fallback = 0;
     for (const car of context.cars) {
+      if (!car.object3d) continue;
+      if (processedRoots.has(car.object3d)) {
+        if (car.object3d.userData.visualFidelity === "exact") exact += 1;
+        else fallback += 1;
+        continue;
+      }
       const resolution = resolveCarVisual(car.carName, car.hitboxType);
       if (resolution.fidelity === "exact") exact += 1;
       else fallback += 1;
-      if (!car.object3d || processedRoots.has(car.object3d)) continue;
       processedRoots.add(car.object3d);
       car.object3d.userData.requestedCarName = resolution.requestedName;
       car.object3d.userData.renderedCarName = resolution.renderedName;
       car.object3d.userData.visualFidelity = resolution.fidelity;
       car.object3d.traverse((child) => {
-        if (child instanceof Mesh) convertMesh(child, maxAnisotropy);
+        if (child instanceof Mesh) convertMesh(child);
       });
     }
     context.container.dataset.carModelsExact = String(exact);

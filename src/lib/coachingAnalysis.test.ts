@@ -163,7 +163,7 @@ describe("coaching analysis", () => {
       },
     };
     const rotations: RotationAnalysis = {
-      version: 2,
+      version: 4,
       sampleInterval: 0.4,
       teamSize: 1,
       format: "duel",

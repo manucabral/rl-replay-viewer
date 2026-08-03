@@ -6,6 +6,16 @@ type LoaderOwner = {
   gltfLoader?: GLTFLoader;
 };
 
+export function preferredGpuTextureFormat(
+  hasExtension: (name: string) => boolean,
+): "astc" | "bptc" | "etc2" | "s3tc" | "rgba" {
+  if (hasExtension("WEBGL_compressed_texture_astc")) return "astc";
+  if (hasExtension("EXT_texture_compression_bptc")) return "bptc";
+  if (hasExtension("WEBGL_compressed_texture_etc")) return "etc2";
+  if (hasExtension("WEBGL_compressed_texture_s3tc")) return "s3tc";
+  return "rgba";
+}
+
 function assetUrl(base: string | URL | undefined, path: string) {
   const raw = String(base ?? "/");
   return `${raw.endsWith("/") ? raw : `${raw}/`}${path}`;
@@ -33,8 +43,14 @@ export function createTextureCompressionPlugin(): PlayerPlugin {
         const arenaManager = context.player.arenaManager as LoaderOwner;
         actorManager.carModelLoader?.gltfLoader?.setKTX2Loader(loader);
         arenaManager.gltfLoader?.setKTX2Loader(loader);
-        context.container.dataset.textureCompression = "ktx2";
+        // This reports loader capability only. Actual compressed texture use is
+        // counted later by carPbrMaterials after assets have decoded.
+        context.container.dataset.textureCompression = "ktx2-loader-ready";
         context.container.dataset.textureTranscoderWorkers = "1";
+        context.container.dataset.textureCompressionTarget =
+          preferredGpuTextureFormat((name) =>
+            context.renderer.extensions.has(name),
+          );
       } catch {
         context.container.dataset.textureCompression = "png-fallback";
       }
@@ -44,6 +60,7 @@ export function createTextureCompressionPlugin(): PlayerPlugin {
       loader = null;
       delete context.container.dataset.textureCompression;
       delete context.container.dataset.textureTranscoderWorkers;
+      delete context.container.dataset.textureCompressionTarget;
     },
   };
 }

@@ -1,6 +1,7 @@
 import { memo, useMemo } from "react";
 import type { ReplayModel } from "@rlrml/player";
 import type { ReplayAnalysisDataset } from "../lib/binaryMotion";
+import type { TacticalAnalysis } from "../lib/tacticalAnalysis";
 import { deriveReplayStats } from "../lib/replayStats";
 import {
   computeBoostProfiles,
@@ -12,6 +13,7 @@ import { Sparkline } from "./Sparkline";
 interface BoostAnalysisProps {
   replay: ReplayModel;
   analysis: ReplayAnalysisDataset;
+  tactical: TacticalAnalysis;
 }
 
 function boostRead(
@@ -19,7 +21,23 @@ function boostRead(
   zeroPercent: number,
   efficiencyPercent: number,
   smallShare: number,
+  ignoredSmallPads: number,
+  bigBoostDetours: number,
 ) {
+  if (bigBoostDetours >= 2) {
+    return {
+      tone: "review",
+      label: "BIG-BOOST DETOURS",
+      detail: "Multiple full-boost routes increased distance from the play.",
+    };
+  }
+  if (ignoredSmallPads >= 4) {
+    return {
+      tone: "watch",
+      label: "PADS MISSED",
+      detail: "Several available small pads were crossed while boost was low.",
+    };
+  }
   if (zeroPercent >= 12) {
     return {
       tone: "review",
@@ -58,12 +76,16 @@ function boostRead(
 export const BoostAnalysis = memo(function BoostAnalysis({
   replay,
   analysis,
+  tactical,
 }: BoostAnalysisProps) {
   const stats = useMemo(() => deriveReplayStats(replay), [replay]);
-  const profiles = useMemo(() => computeBoostProfiles(analysis), [analysis]);
+  const profiles = useMemo(
+    () => computeBoostProfiles(analysis, tactical),
+    [analysis, tactical],
+  );
   const efficiency = useMemo(
-    () => resolveBoostEfficiency(replay, analysis),
-    [analysis, replay],
+    () => resolveBoostEfficiency(replay, analysis, tactical),
+    [analysis, replay, tactical],
   );
   const tracks = useMemo(
     () => new Map(analysis.players.map((track) => [track.id, track])),
@@ -144,6 +166,8 @@ export const BoostAnalysis = memo(function BoostAnalysis({
             profile?.zeroBoostPercent ?? 0,
             pads?.efficiencyPercent ?? 100,
             smallShare,
+            pads?.ignoredSmallPads ?? 0,
+            pads?.bigBoostDetours ?? 0,
           );
           return (
             <article
@@ -174,7 +198,15 @@ export const BoostAnalysis = memo(function BoostAnalysis({
                 </div>
                 <div>
                   <span>BOOST USED</span>
-                  <strong>{player.boostUsed}</strong>
+                  <strong>{profile?.boostUsed.toFixed(0) ?? player.boostUsed}</strong>
+                </div>
+                <div>
+                  <span>BOOST / PRESSURE SEC</span>
+                  <strong>{profile?.boostPerPressureSecond.toFixed(1) ?? "0.0"}</strong>
+                </div>
+                <div>
+                  <span>LOW BOOST SECONDS</span>
+                  <strong>{profile?.lowBoostSeconds.toFixed(1) ?? "0.0"}s</strong>
                 </div>
               </div>
               <div
@@ -204,6 +236,15 @@ export const BoostAnalysis = memo(function BoostAnalysis({
                 </span>
                 <span>
                   <b>{pads?.wastedUnits.toFixed(0) ?? "0"}</b> BOOST OVERFILL
+                </span>
+                <span>
+                  <b>{pads?.ignoredSmallPads ?? 0}</b> SMALL PADS MISSED
+                </span>
+                <span>
+                  <b>{pads?.usefulStolenBigPads ?? 0}/{pads?.stolenBigPads ?? 0}</b> USEFUL STEALS
+                </span>
+                <span>
+                  <b>{pads?.bigBoostDetours ?? 0}</b> BIG-PAD DETOURS
                 </span>
                 {track ? (
                   <Sparkline

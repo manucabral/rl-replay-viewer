@@ -1,4 +1,12 @@
-import { Mesh, SkinnedMesh, type BufferGeometry, type Material } from "three";
+import {
+  Color,
+  InstancedMesh,
+  Mesh,
+  SkinnedMesh,
+  type BufferGeometry,
+  type Material,
+  type Texture,
+} from "three";
 import { mergeGeometries } from "three/addons/utils/BufferGeometryUtils.js";
 import type {
   PlayerPlugin,
@@ -11,7 +19,12 @@ export type StadiumLodLevel = "full" | "reduced" | "minimal";
 export interface StadiumLodPlugin extends PlayerPlugin {
   setLevel: (level: StadiumLodLevel) => void;
   getLevel: () => StadiumLodLevel;
-  getBatchStats: () => { sourceMeshes: number; batches: number };
+  getBatchStats: () => {
+    sourceMeshes: number;
+    batches: number;
+    instances: number;
+    savedDrawCalls: number;
+  };
 }
 
 // "roof"/"plafond" (the arena ceiling) is deliberately excluded from this
@@ -56,6 +69,8 @@ export function stadiumMeshVisible(
 interface StadiumBatch {
   mesh: Mesh;
   visibleAt: Record<StadiumLodLevel, boolean>;
+  ownsGeometry: boolean;
+  instances: number;
 }
 
 function geometrySignature(geometry: BufferGeometry): string {
@@ -71,11 +86,79 @@ function geometrySignature(geometry: BufferGeometry): string {
   return `${geometry.index ? "indexed" : "plain"}|${attributes}`;
 }
 
+type BatchableMaterial = Material & {
+  color?: Color;
+  emissive?: Color;
+  emissiveIntensity?: number;
+  roughness?: number;
+  metalness?: number;
+  map?: Texture | null;
+  alphaMap?: Texture | null;
+  normalMap?: Texture | null;
+  roughnessMap?: Texture | null;
+  metalnessMap?: Texture | null;
+  emissiveMap?: Texture | null;
+  aoMap?: Texture | null;
+  lightMap?: Texture | null;
+  envMap?: Texture | null;
+  flatShading?: boolean;
+  wireframe?: boolean;
+};
+
+function appearanceClass(mesh: Mesh, material: Material): string {
+  const hint = `${mesh.name} ${material.name}`;
+  if (/grass|field|pitch|turf|cesped/i.test(hint)) return "grass";
+  if (/glass|transparent|plexi|shield/i.test(hint)) return "glass";
+  if (/goal|net|frame|post|arco/i.test(hint)) {
+    if (/blue|team[_ -]?0/i.test(hint)) return "goal-blue";
+    if (/orange|team[_ -]?1/i.test(hint)) return "goal-orange";
+    return "goal-neutral";
+  }
+  return "generic";
+}
+
+/** Stable visual identity used to share equivalent static stadium materials. */
+export function stadiumMaterialSignature(material: Material): string {
+  const candidate = material as BatchableMaterial;
+  const textureId = (texture?: Texture | null) => texture?.uuid ?? "";
+  return JSON.stringify([
+    material.type,
+    candidate.color?.getHexString() ?? "",
+    candidate.emissive?.getHexString() ?? "",
+    candidate.emissiveIntensity ?? "",
+    candidate.roughness ?? "",
+    candidate.metalness ?? "",
+    material.opacity,
+    material.transparent,
+    material.alphaTest,
+    material.side,
+    material.depthTest,
+    material.depthWrite,
+    material.blending,
+    material.vertexColors,
+    candidate.flatShading ?? false,
+    candidate.wireframe ?? false,
+    textureId(candidate.map),
+    textureId(candidate.alphaMap),
+    textureId(candidate.normalMap),
+    textureId(candidate.roughnessMap),
+    textureId(candidate.metalnessMap),
+    textureId(candidate.emissiveMap),
+    textureId(candidate.aoMap),
+    textureId(candidate.lightMap),
+    textureId(candidate.envMap),
+    material.customProgramCacheKey(),
+  ]);
+}
+
 function batchKey(mesh: Mesh, material: Material): string {
   const visibility = (["full", "reduced", "minimal"] as const)
     .map((candidate) => (stadiumMeshVisible(mesh, candidate) ? "1" : "0"))
     .join("");
-  return `${material.uuid}|${visibility}|${geometrySignature(mesh.geometry)}`;
+  return `${stadiumMaterialSignature(material)}|${appearanceClass(
+    mesh,
+    material,
+  )}|${visibility}|${geometrySignature(mesh.geometry)}`;
 }
 
 /**
@@ -94,7 +177,7 @@ export function createStadiumLodPlugin(): StadiumLodPlugin {
   const disposeBatches = (context: PlayerPluginContext | PlayerRenderContext) => {
     for (const batch of batches) {
       context.scene.remove(batch.mesh);
-      batch.mesh.geometry.dispose();
+      if (batch.ownsGeometry) batch.mesh.geometry.dispose();
     }
     batches.length = 0;
     for (const mesh of batchedOriginals) {
@@ -118,8 +201,14 @@ export function createStadiumLodPlugin(): StadiumLodPlugin {
       }
       if (
         !mesh.visible ||
+        // These pieces are replaced asynchronously by rocketLeagueField.
+        // Keeping them out of merged batches lets that plugin hide the stock
+        // geometry without leaving an immutable duplicate behind.
+        /^(?:Détail_Metal|Field_Mid_A|Terrain_Field(?:$|_))/i.test(mesh.name) ||
         mesh instanceof SkinnedMesh ||
         Array.isArray(mesh.material) ||
+        mesh.material.transparent ||
+        mesh.material.opacity < 1 ||
         Object.keys(mesh.geometry.morphAttributes).length > 0
       ) {
         continue;
@@ -133,16 +222,38 @@ export function createStadiumLodPlugin(): StadiumLodPlugin {
     let batchIndex = 0;
     for (const group of groups.values()) {
       if (group.meshes.length < 2) continue;
-      const clones = group.meshes.map((mesh) => {
-        mesh.updateWorldMatrix(true, false);
-        return mesh.geometry.clone().applyMatrix4(mesh.matrixWorld);
-      });
-      const merged = mergeGeometries(clones, false);
-      clones.forEach((geometry) => geometry.dispose());
-      if (!merged) continue;
-      merged.computeBoundingBox();
-      merged.computeBoundingSphere();
-      const batch = new Mesh(merged, group.material);
+      const sharedGeometry = group.meshes.every(
+        (mesh) => mesh.geometry === group.meshes[0].geometry,
+      );
+      let batch: Mesh;
+      let ownsGeometry = false;
+      if (sharedGeometry) {
+        const instanced = new InstancedMesh(
+          group.meshes[0].geometry,
+          group.material,
+          group.meshes.length,
+        );
+        group.meshes.forEach((mesh, index) => {
+          mesh.updateWorldMatrix(true, false);
+          instanced.setMatrixAt(index, mesh.matrixWorld);
+        });
+        instanced.instanceMatrix.needsUpdate = true;
+        instanced.computeBoundingBox();
+        instanced.computeBoundingSphere();
+        batch = instanced;
+      } else {
+        const clones = group.meshes.map((mesh) => {
+          mesh.updateWorldMatrix(true, false);
+          return mesh.geometry.clone().applyMatrix4(mesh.matrixWorld);
+        });
+        const merged = mergeGeometries(clones, false);
+        clones.forEach((geometry) => geometry.dispose());
+        if (!merged) continue;
+        merged.computeBoundingBox();
+        merged.computeBoundingSphere();
+        batch = new Mesh(merged, group.material);
+        ownsGeometry = true;
+      }
       batch.name = `stadium-batch-${batchIndex++}`;
       batch.castShadow = false;
       batch.receiveShadow = true;
@@ -157,6 +268,8 @@ export function createStadiumLodPlugin(): StadiumLodPlugin {
           reduced: stadiumMeshVisible(group.meshes[0], "reduced"),
           minimal: stadiumMeshVisible(group.meshes[0], "minimal"),
         },
+        ownsGeometry,
+        instances: sharedGeometry ? group.meshes.length : 0,
       });
       for (const mesh of group.meshes) {
         mesh.visible = false;
@@ -203,7 +316,12 @@ export function createStadiumLodPlugin(): StadiumLodPlugin {
       return level;
     },
     getBatchStats() {
-      return { sourceMeshes: batchedOriginals.size, batches: batches.length };
+      return {
+        sourceMeshes: batchedOriginals.size,
+        batches: batches.length,
+        instances: batches.reduce((total, batch) => total + batch.instances, 0),
+        savedDrawCalls: Math.max(0, batchedOriginals.size - batches.length),
+      };
     },
     teardown(context) {
       disposeBatches(context);

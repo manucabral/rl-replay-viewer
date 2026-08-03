@@ -1,14 +1,4 @@
-import {
-  ACESFilmicToneMapping,
-  AmbientLight,
-  Color,
-  DirectionalLight,
-  HemisphereLight,
-  Material,
-  Mesh,
-  MeshStandardMaterial,
-  type ToneMapping,
-} from "three";
+import { Color, Material, Mesh, MeshStandardMaterial } from "three";
 import type {
   PlayerPlugin,
   PlayerPluginContext,
@@ -33,9 +23,6 @@ interface MaterialState {
 export function createStadiumAppearancePlugin(): PlayerPlugin {
   const originals = new Map<Material, MaterialState>();
   const seen = new WeakSet<Material>();
-  let previousExposure = 1;
-  let previousToneMapping: ToneMapping = ACESFilmicToneMapping;
-  let fill: HemisphereLight | null = null;
   let lastScanAt = Number.NEGATIVE_INFINITY;
 
   const tune = (material: Material, hint: string) => {
@@ -72,8 +59,13 @@ export function createStadiumAppearancePlugin(): PlayerPlugin {
     } else if (/goal|net|frame|post|arco/i.test(hint)) {
       material.roughness = 0.34;
       material.metalness = Math.max(0.4, material.metalness);
-      material.emissive.copy(material.color).multiplyScalar(0.045);
-      material.emissiveIntensity = 0.55;
+      const teamColor = /blue|team[_ -]?0/i.test(hint)
+        ? new Color(0x2f78ff)
+        : /orange|team[_ -]?1/i.test(hint)
+          ? new Color(0xff7a24)
+          : material.color;
+      material.emissive.copy(teamColor).multiplyScalar(0.12);
+      material.emissiveIntensity = 0.72;
     } else {
       material.roughness = Math.max(0.5, material.roughness);
     }
@@ -82,25 +74,6 @@ export function createStadiumAppearancePlugin(): PlayerPlugin {
 
   return {
     id: "stadium-appearance",
-    setup(context: PlayerPluginContext) {
-      previousExposure = context.renderer.toneMappingExposure;
-      previousToneMapping = context.renderer.toneMapping;
-      context.renderer.toneMapping = ACESFilmicToneMapping;
-      context.renderer.toneMappingExposure = 1.08;
-      // No skybox is loaded (`environment: false`), so any gap in the arena
-      // shell would otherwise show the renderer's default black clear color.
-      // A plain sky tone reads as an actual background instead of a glitch.
-      if (!context.scene.background) {
-        context.scene.background = new Color(0x101820);
-      }
-      fill = new HemisphereLight(0x9bd7ff, 0x172015, 0.48);
-      fill.name = "stadium-hemisphere-fill";
-      context.scene.add(fill);
-      for (const object of context.scene.children) {
-        if (object instanceof AmbientLight) object.intensity *= 0.72;
-        if (object instanceof DirectionalLight) object.intensity *= 1.08;
-      }
-    },
     beforeRender(context: PlayerRenderContext) {
       const now = performance.now();
       if (now - lastScanAt < 900) return;
@@ -125,13 +98,9 @@ export function createStadiumAppearancePlugin(): PlayerPlugin {
           tune(material, `${object.name} ${material.name}`);
         }
       }
+      context.container.dataset.teamLighting = "baked-emissive";
     },
     teardown(context: PlayerPluginContext) {
-      context.renderer.toneMapping = previousToneMapping;
-      context.renderer.toneMappingExposure = previousExposure;
-      context.scene.background = null;
-      if (fill) context.scene.remove(fill);
-      fill = null;
       for (const [material, state] of originals) {
         const target = material as MeshStandardMaterial;
         if (state.color) target.color.copy(state.color);
@@ -149,6 +118,7 @@ export function createStadiumAppearancePlugin(): PlayerPlugin {
         target.needsUpdate = true;
       }
       originals.clear();
+      delete context.container.dataset.teamLighting;
     },
   };
 }

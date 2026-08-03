@@ -1,6 +1,6 @@
 import { Mesh, MeshBasicMaterial, PlaneGeometry } from "three";
 import { describe, expect, it } from "vitest";
-import { stadiumMeshVisible } from "./stadiumLod";
+import { stadiumMaterialSignature, stadiumMeshVisible } from "./stadiumLod";
 
 function mesh(name: string, transparent = false) {
   const result = new Mesh(
@@ -21,5 +21,20 @@ describe("stadiumMeshVisible", () => {
     expect(stadiumMeshVisible(mesh("AdvertStrip_Frame"), "reduced")).toBe(false);
     expect(stadiumMeshVisible(mesh("UpperGlass", true), "reduced")).toBe(true);
     expect(stadiumMeshVisible(mesh("UpperGlass", true), "minimal")).toBe(false);
+  });
+});
+
+describe("stadiumMaterialSignature", () => {
+  it("groups equivalent material instances but separates visual changes", () => {
+    const first = new MeshBasicMaterial({ color: 0x44aa66 });
+    const equivalent = new MeshBasicMaterial({ color: 0x44aa66 });
+    const different = new MeshBasicMaterial({ color: 0xffaa66 });
+
+    expect(stadiumMaterialSignature(first)).toBe(
+      stadiumMaterialSignature(equivalent),
+    );
+    expect(stadiumMaterialSignature(first)).not.toBe(
+      stadiumMaterialSignature(different),
+    );
   });
 });

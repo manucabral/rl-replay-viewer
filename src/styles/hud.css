@@ -1,0 +1,611 @@
+/* Compact replay HUD: keep the field readable and reveal detail on demand. */
+.replay-dossier {
+  top: 12px;
+  left: 14px;
+  display: flex;
+  width: min(245px, 23vw);
+  max-width: none;
+  height: 42px;
+  align-items: center;
+  gap: 9px;
+  padding: 0 10px;
+  border-left-width: 1px;
+  clip-path: none;
+}
+
+.replay-dossier p {
+  display: none;
+}
+
+.replay-dossier h2 {
+  min-width: 0;
+  flex: 1;
+  font-size: 0.64rem;
+}
+
+.replay-dossier div {
+  display: flex;
+  flex: 0 0 auto;
+  margin: 0;
+}
+
+.replay-dossier div span {
+  max-width: 68px;
+  overflow: hidden;
+  padding: 3px 5px;
+  font-size: 0.36rem;
+  text-overflow: ellipsis;
+}
+
+.replay-dossier div span:nth-child(n + 2) {
+  display: none;
+}
+
+.scoreboard {
+  top: 10px;
+  width: min(490px, 48vw);
+  height: 48px;
+  grid-template-columns: minmax(0, 1fr) 80px minmax(0, 1fr);
+  filter: drop-shadow(0 8px 13px rgba(0, 0, 0, 0.36));
+}
+
+.scoreboard__team {
+  gap: 8px;
+  padding: 0 13px;
+}
+
+.scoreboard__team div {
+  gap: 0;
+}
+
+.scoreboard__team strong {
+  font-size: 0.67rem;
+}
+
+.scoreboard__team small {
+  display: none;
+}
+
+.scoreboard__team > span {
+  font-size: 1.55rem;
+}
+
+.scoreboard__clock strong {
+  font-size: 1.05rem;
+}
+
+.scoreboard__clock small {
+  margin-top: 2px;
+  font-size: 0.33rem;
+}
+
+.camera-readout {
+  top: 66px;
+  right: 14px;
+  gap: 6px;
+  min-height: 28px;
+  padding: 5px 8px;
+  border-right-width: 1px;
+}
+
+.camera-readout svg {
+  width: 13px;
+}
+
+.camera-readout div {
+  display: flex;
+  flex-direction: row;
+  align-items: baseline;
+  gap: 5px;
+}
+
+.camera-readout small {
+  font-size: 0.34rem;
+}
+
+.camera-readout strong {
+  font-size: 0.47rem;
+}
+
+.performance-telemetry {
+  top: 101px;
+  right: 14px;
+  width: 232px;
+  clip-path: none;
+  pointer-events: auto;
+}
+
+.performance-telemetry__head {
+  height: 30px;
+  padding: 0 7px;
+  border-bottom: 0;
+}
+
+.performance-telemetry__head strong {
+  font-size: 0.89rem;
+}
+
+.performance-telemetry__head small {
+  color: #82929a;
+  font-size: 0.88rem;
+  font-variant-numeric: tabular-nums;
+}
+
+.performance-telemetry__head button {
+  display: grid;
+  width: 20px;
+  height: 20px;
+  padding: 0;
+  place-items: center;
+  border: 1px solid rgba(122, 145, 157, 0.2);
+  background: rgba(255, 255, 255, 0.03);
+  color: #8b9aa2;
+  cursor: pointer;
+}
+
+.performance-telemetry:not(.is-expanded)
+  > :not(.performance-telemetry__head) {
+  display: none;
+}
+
+.performance-telemetry.is-expanded {
+  width: 292px;
+  pointer-events: auto;
+}
+
+.performance-telemetry.is-expanded .performance-telemetry__head {
+  border-bottom: 1px solid rgba(122, 145, 157, 0.13);
+}
+
+.director-readout {
+  top: 66px;
+  right: 142px;
+  min-width: 150px;
+  padding: 6px 8px;
+}
+
+.analysis-toggle {
+  top: 139px;
+  right: 14px;
+  height: 25px;
+}
+
+.analysis-panel {
+  top: 171px;
+  right: 14px;
+  bottom: 104px;
+}
+
+.playback-console {
+  right: 10px;
+  bottom: 9px;
+  left: 10px;
+  padding: 7px 9px 8px;
+  background: rgba(4, 7, 10, 0.86);
+  box-shadow: 0 8px 26px rgba(0, 0, 0, 0.38);
+}
+
+.timeline-row {
+  grid-template-columns: 38px minmax(0, 1fr) 38px;
+  gap: 7px;
+}
+
+.timeline-shell {
+  height: 13px;
+}
+
+.timeline-shell input {
+  top: 5px;
+}
+
+.timeline-time {
+  font-size: 0.69rem;
+}
+
+.control-row {
+  gap: 7px;
+  padding-top: 5px;
+}
+
+.timeline-event-nav {
+  flex: 0 0 auto;
+}
+
+.timeline-event-nav button {
+  width: 48px;
+  height: 27px;
+  padding: 0;
+  overflow: hidden;
+  font-size: 0.48rem;
+}
+
+.icon-button,
+.play-button,
+.speed-controls button,
+.draw-button,
+.director-button,
+.camera-controls select {
+  height: 28px;
+}
+
+.icon-button {
+  width: 29px;
+}
+
+.play-button {
+  width: 34px;
+}
+
+.speed-controls button {
+  min-width: 30px;
+  padding: 0 5px;
+  font-size: 0.46rem;
+}
+
+.console-divider,
+.control-label {
+  display: none;
+}
+
+.camera-controls {
+  gap: 5px;
+}
+
+.camera-controls select {
+  padding-left: 8px;
+  font-size: 0.69rem;
+}
+
+.camera-controls select:nth-of-type(1) {
+  width: 110px;
+}
+
+.camera-controls select:nth-of-type(2) {
+  width: min(135px, 12vw);
+}
+
+.draw-button {
+  min-width: 55px;
+  padding-inline: 7px;
+  font-size: 0.46rem;
+}
+
+.director-button {
+  min-width: 43px;
+  padding-inline: 7px;
+}
+
+.followed-boost-hud {
+  right: 16px;
+  bottom: 101px;
+  min-width: 126px;
+  gap: 8px;
+  padding: 6px 9px 6px 6px;
+}
+
+.followed-boost-hud__ring {
+  width: 46px;
+  height: 46px;
+  flex-basis: 46px;
+}
+
+.followed-boost-hud__ring strong {
+  font-size: 1rem;
+}
+
+.followed-boost-hud small {
+  font-size: 0.34rem;
+}
+
+.followed-boost-hud span {
+  max-width: 90px;
+  font-size: 0.49rem;
+}
+
+.guided-review-readout {
+  bottom: 102px;
+}
+
+@media (max-width: 920px) {
+  .replay-dossier {
+    width: 185px;
+  }
+
+  .scoreboard {
+    width: min(430px, 58vw);
+  }
+}
+
+@media (max-width: 700px) {
+  .replay-dossier {
+    top: 65px;
+    right: auto;
+    left: 8px;
+    display: flex;
+    width: 170px;
+    height: 30px;
+    padding-inline: 7px;
+  }
+
+  .scoreboard {
+    top: 8px;
+    width: calc(100vw - 16px);
+    height: 44px;
+    grid-template-columns: minmax(0, 1fr) 72px minmax(0, 1fr);
+  }
+
+  .performance-telemetry {
+    top: 65px;
+    right: 8px;
+    width: 160px;
+  }
+
+  .analysis-toggle {
+    top: 104px;
+    right: 8px;
+  }
+
+  .analysis-panel {
+    top: 136px;
+    right: 8px;
+    bottom: 139px;
+  }
+
+  .playback-console {
+    right: 6px;
+    bottom: 6px;
+    left: 6px;
+    padding: 7px;
+  }
+
+  .timeline-event-nav,
+  .speed-controls button:not(.is-active) {
+    display: none;
+  }
+
+  .control-row {
+    flex-wrap: nowrap;
+  }
+
+  .camera-controls {
+    order: initial;
+    width: auto;
+  }
+
+  .camera-controls select:nth-of-type(1) {
+    width: 92px;
+  }
+
+  .camera-controls select:nth-of-type(2) {
+    display: none;
+  }
+
+  .followed-boost-hud {
+    right: 8px;
+    bottom: 100px;
+  }
+
+  .fullscreen-button {
+    display: none;
+  }
+}
+
+.tab-scoreboard {
+  position: absolute;
+  inset: 0;
+  z-index: 40;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  padding: 48px 64px;
+  background: rgba(3, 5, 7, 0.86);
+  backdrop-filter: blur(6px);
+  pointer-events: none;
+  animation: tab-scoreboard-in 0.12s ease-out;
+}
+
+.tab-scoreboard__clock {
+  display: grid;
+  place-items: center;
+  color: #eef4f7;
+  font-family: var(--display);
+}
+
+.tab-scoreboard__clock strong {
+  font-size: 1.55rem;
+  font-variant-numeric: tabular-nums;
+}
+
+.tab-scoreboard__clock span {
+  color: #667984;
+  font-size: 0.55rem;
+  letter-spacing: 0.14em;
+}
+
+.tab-scoreboard__teams {
+  display: grid;
+  min-height: 0;
+  grid-template-columns: 1fr 1fr;
+  gap: 1px;
+}
+
+@keyframes tab-scoreboard-in {
+  from {
+    opacity: 0;
+    transform: scale(0.98);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+.tab-scoreboard__team {
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+  border: 1px solid var(--line);
+  background: rgba(8, 11, 15, 0.72);
+}
+
+.tab-scoreboard__team.is-blue {
+  border-top: 2px solid var(--blue);
+}
+
+.tab-scoreboard__team.is-orange {
+  border-top: 2px solid var(--orange);
+}
+
+.tab-scoreboard__team header {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  padding: 12px 18px;
+  border-bottom: 1px solid var(--line);
+}
+
+.tab-scoreboard__team header strong {
+  color: #eef4f7;
+  font: 700 1.1rem/1 var(--display);
+  letter-spacing: 0.1em;
+}
+
+.tab-scoreboard__team.is-blue header strong {
+  color: var(--blue);
+}
+
+.tab-scoreboard__team.is-orange header strong {
+  color: var(--orange);
+}
+
+.tab-scoreboard__team header span {
+  color: #eef4f7;
+  font: 700 1.6rem/1 var(--display);
+  font-variant-numeric: tabular-nums;
+}
+
+.tab-scoreboard__team-summary {
+  display: flex;
+  gap: 14px;
+  padding: 7px 18px;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.05);
+  color: #71838d;
+  font: 650 0.58rem/1 var(--display);
+  letter-spacing: 0.05em;
+}
+
+.tab-scoreboard__row {
+  display: grid;
+  grid-template-columns: minmax(110px, 1fr) repeat(6, 36px) 68px 50px;
+  align-items: center;
+  gap: 4px;
+  padding: 8px 18px;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.05);
+  color: #c7d3d8;
+  font: 600 0.72rem/1 var(--display);
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+}
+
+.tab-scoreboard__row .is-low-boost {
+  color: #ffb13b;
+}
+
+.tab-scoreboard__row--head {
+  color: #52636c;
+  font: 650 0.6rem/1 var(--display);
+  letter-spacing: 0.08em;
+}
+
+.tab-scoreboard__row--head span:first-child,
+.tab-scoreboard__name {
+  text-align: left;
+}
+
+.tab-scoreboard__name {
+  overflow: hidden;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  color: #eef4f7;
+  font-weight: 700;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.tab-scoreboard__mvp {
+  flex: none;
+  padding: 1px 5px;
+  border-radius: 3px;
+  background: var(--lime);
+  color: #0a0f06;
+  font: 750 0.55rem/1.4 var(--display);
+  letter-spacing: 0.06em;
+}
+
+@media (max-width: 900px) {
+  .tab-scoreboard {
+    gap: 8px;
+    padding: 16px;
+    overflow-y: auto;
+  }
+
+  .tab-scoreboard__teams {
+    grid-template-columns: 1fr;
+    grid-auto-rows: min-content;
+    gap: 8px;
+  }
+
+  .tab-scoreboard__row {
+    grid-template-columns: minmax(0, 1fr) repeat(4, 34px) 48px;
+  }
+
+  .tab-scoreboard__row span:nth-child(6),
+  .tab-scoreboard__row span:nth-child(7),
+  .tab-scoreboard__row span:nth-child(8) {
+    display: none;
+  }
+}
+
+/* Render profiles: names communicate intent and Max advertises its real
+   resolution contract instead of showing the same misleading “30” on all. */
+.quality-selector button {
+  min-width: 72px;
+  justify-content: center;
+  gap: 7px;
+  padding-inline: 10px;
+  font-size: 0.78rem;
+}
+
+.quality-selector button:nth-of-type(1),
+.quality-selector button:nth-of-type(2) {
+  min-width: 96px;
+}
+
+.quality-selector button small {
+  padding: 2px 4px;
+  border: 1px solid rgba(122, 145, 157, 0.15);
+  color: #819099;
+  font-size: 0.62rem;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: 0.04em;
+}
+
+.quality-selector button.is-active small {
+  border-color: currentColor;
+}
+
+@media (max-width: 700px) {
+  .quality-selector {
+    max-width: calc(100vw - 62px);
+    overflow-x: auto;
+    scrollbar-width: none;
+  }
+
+  .quality-selector button,
+  .quality-selector button:nth-of-type(1),
+  .quality-selector button:nth-of-type(2) {
+    min-width: max-content;
+    padding-inline: 8px;
+  }
+}

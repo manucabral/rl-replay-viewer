@@ -95,16 +95,25 @@ describe("competitive analysis", () => {
       ],
     } as never;
     const analysis = analyzeCompetitiveReplay(dataset, tactical, replay);
-    expect(analysis.version).toBe(1);
+    expect(analysis.version).toBe(3);
+    expect(analysis.touchOutcomes.every((touch) => Number.isFinite(touch.valueAdded))).toBe(true);
     expect(analysis.shotDanger[0]).toMatchObject({
       onTarget: true,
       result: "save",
     });
     expect(["high", "open-net"]).toContain(analysis.shotDanger[0].level);
+    expect(analysis.shotDanger[0].xg).toBeGreaterThan(0.5);
+    expect(analysis.shotDanger[0].xg).toBeLessThanOrEqual(1);
     expect(analysis.touchOutcomes[0].kind).toBe("shot");
     expect(analysis.demoImpact[0]).toMatchObject({
       consequence: "shot",
       victimId: "orange",
     });
+    expect(analysis.nextGoalProbabilities.length).toBeGreaterThan(0);
+    expect(
+      analysis.nextGoalProbabilities[0].blueGoal +
+        analysis.nextGoalProbabilities[0].orangeGoal +
+        analysis.nextGoalProbabilities[0].neutral,
+    ).toBeCloseTo(1, 6);
   });
 });

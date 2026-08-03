@@ -10,7 +10,13 @@ export type RotationFormat = "duel" | "doubles" | "standard" | "large";
 export type RotationFindingKind =
   | "no_last_man"
   | "crowding"
-  | "rotation_cut";
+  | "rotation_cut"
+  | "double_commit"
+  | "two_ahead_of_ball"
+  | "uncovered_challenge"
+  | "boost_abandonment"
+  | "ball_side_rotation"
+  | "slow_aerial_recovery";
 
 export interface RotationRoleSegment {
   playerId: string;
@@ -43,7 +49,7 @@ export interface PlayerRotationSummary {
 }
 
 export interface RotationAnalysis {
-  version: 2;
+  version: 4;
   sampleInterval: number;
   teamSize: number;
   format: RotationFormat;
@@ -53,7 +59,7 @@ export interface RotationAnalysis {
 }
 
 export const EMPTY_ROTATION_ANALYSIS: RotationAnalysis = {
-  version: 2,
+  version: 4,
   sampleInterval: 0.4,
   teamSize: 0,
   format: "standard",
@@ -104,6 +110,7 @@ export function analyzeRotations(
   );
   const lastFinding = new Map<string, number>();
   const conditionSince = new Map<string, number>();
+  const triggeredConditions = new Set<string>();
   let ballBase = 0;
   const teamSize = Math.max(
     dataset.players.filter((player) => player.team === 0).length,
@@ -129,7 +136,13 @@ export function analyzeRotations(
   ) => {
     const key = `${kind}-${team}`;
     const cooldown =
-      kind === "crowding" ? 30 : kind === "rotation_cut" ? 35 : 35;
+      kind === "slow_aerial_recovery"
+        ? 12
+        : kind === "double_commit" || kind === "uncovered_challenge"
+          ? 18
+          : kind === "crowding"
+            ? 30
+            : 35;
     const previous = lastFinding.get(key) ?? Number.NEGATIVE_INFINITY;
     if (time - previous < cooldown) return;
     lastFinding.set(key, time);
@@ -152,14 +165,18 @@ export function analyzeRotations(
   ) => {
     if (!condition) {
       conditionSince.delete(key);
+      triggeredConditions.delete(key);
       return false;
     }
+    if (triggeredConditions.has(key)) return false;
     const since = conditionSince.get(key);
     if (since === undefined) {
       conditionSince.set(key, time);
       return false;
     }
-    return time - since >= minimumSeconds;
+    if (time - since < minimumSeconds) return false;
+    triggeredConditions.add(key);
+    return true;
   };
 
   for (let time = 0; time <= dataset.duration; time += interval) {
@@ -191,13 +208,26 @@ export function analyzeRotations(
         .map((cursor) => {
           const base = moveCursor(cursor, time);
           const x = cursor.track.samples[base + 1] || 0;
+          const y = cursor.track.samples[base + 2] || 0;
           const z = cursor.track.samples[base + 3] || 0;
+          const speed = cursor.track.samples[base + 4] || 0;
+          const boost = cursor.track.samples[base + 5] || 0;
+          const previousBase = Math.max(0, base - cursor.track.stride);
+          const previousZ = cursor.track.samples[previousBase + 3] || z;
+          const previousX = cursor.track.samples[previousBase + 1] || x;
           return {
             cursor,
             x,
+            y,
             z,
+            speed,
+            boost,
+            previousX,
+            previousZ,
             ballDistance: Math.hypot(x - bx, z - bz),
             attackProgress: z * direction,
+            deltaAttackProgress: (z - previousZ) * direction,
+            lateralMovement: x - previousX,
           };
         })
         .sort((left, right) => left.ballDistance - right.ballDistance);
@@ -243,9 +273,27 @@ export function analyzeRotations(
       }
 
       const ballProgress = bz * direction;
+      const opponentHasControl =
+        !tactical ||
+        tactical.possessionSegments.some(
+          (segment) =>
+            segment.team === (team === 0 ? 1 : 0) &&
+            segment.end - segment.start >= 0.6 &&
+            time >= segment.start &&
+            time <= segment.end,
+        );
       if (staticKickoff) {
-        conditionSince.delete(`no-last-${team}`);
-        conditionSince.delete(`crowding-${team}`);
+        for (const prefix of [
+          "no-last",
+          "crowding",
+          "double",
+          "ahead",
+          "uncovered",
+          "boost-abandon",
+          "ball-side",
+        ]) {
+          conditionSince.delete(`${prefix}-${team}`);
+        }
         continue;
       }
       const noLastMan =
@@ -253,14 +301,7 @@ export function analyzeRotations(
         positions.every(
           (position) => position.attackProgress > ballProgress + 320,
         ) &&
-        (!tactical ||
-          tactical.possessionSegments.some(
-            (segment) =>
-              segment.team === (team === 0 ? 1 : 0) &&
-              segment.end - segment.start >= 0.8 &&
-              time >= segment.start &&
-              time <= segment.end,
-          ));
+        opponentHasControl;
       if (sustained(`no-last-${team}`, noLastMan, time, 1.2)) {
         pushFinding(
           "no_last_man",
@@ -307,6 +348,168 @@ export function analyzeRotations(
             "medium",
           );
         }
+
+        const committing = positions.filter(
+          (position) => position.ballDistance < 700 && position.speed > 650,
+        );
+        if (
+          committing.length >= 2 &&
+          sustained(`double-${team}`, true, time, 0.4)
+        ) {
+          pushFinding(
+            "double_commit",
+            time,
+            team,
+            committing.slice(0, 2).map((position) => position.cursor),
+            "Review: double commit",
+            "Two teammates entered the same challenge radius with meaningful speed.",
+            "high",
+          );
+        } else if (committing.length < 2) {
+          sustained(`double-${team}`, false, time, 0.4);
+        }
+
+        const ahead = positions.filter(
+          (position) => position.attackProgress > ballProgress + 250,
+        );
+        if (
+          sustained(
+            `ahead-${team}`,
+            ahead.length >= 2 && opponentHasControl,
+            time,
+            0.8,
+          )
+        ) {
+          pushFinding(
+            "two_ahead_of_ball",
+            time,
+            team,
+            ahead.map((position) => position.cursor),
+            "Review: two players ahead of the ball",
+            "Two or more teammates were beyond the ball while the opponent controlled play.",
+            "high",
+          );
+        }
+
+        const first = positions[0];
+        const supportDistance = positions[1]?.ballDistance ?? 5000;
+        if (
+          sustained(
+            `uncovered-${team}`,
+            first.ballDistance < 520 &&
+              first.speed > 700 &&
+              supportDistance > 1900,
+            time,
+            0.4,
+          )
+        ) {
+          pushFinding(
+            "uncovered_challenge",
+            time,
+            team,
+            [first.cursor],
+            "Review: challenge without cover",
+            `The first defender challenged with the nearest support ${(supportDistance / 100).toFixed(1)} m from the ball.`,
+            "high",
+          );
+        }
+
+        const rotatingBallSide = positions.filter(
+          (position, index) =>
+            index > 0 &&
+            position.deltaAttackProgress < -80 &&
+            Math.sign(position.x || 1) === Math.sign(bx || 1) &&
+            Math.abs(position.x - bx) < 1100 &&
+            position.ballDistance < 2400,
+        );
+        if (
+          sustained(
+            `ball-side-${team}`,
+            rotatingBallSide.length > 0,
+            time,
+            1.0,
+          )
+        ) {
+          pushFinding(
+            "ball_side_rotation",
+            time,
+            team,
+            rotatingBallSide.map((position) => position.cursor),
+            "Review: ball-side rotation",
+            "A supporting player rotated back through the ball lane instead of the far-side lane.",
+            "medium",
+          );
+        }
+
+        const bigPads = (dataset.boostPads ?? []).filter((pad) => pad.isBig);
+        const abandoning = positions.filter((position, index) => {
+          if (index === 0 || position.boost > 40 || !opponentHasControl) return false;
+          return bigPads.some((pad) => {
+            const currentDistance = Math.hypot(
+              position.x - pad.position.x,
+              position.z - pad.position.z,
+            );
+            const previousDistance = Math.hypot(
+              position.previousX - pad.position.x,
+              position.previousZ - pad.position.z,
+            );
+            return currentDistance < 850 && currentDistance + 40 < previousDistance;
+          });
+        });
+        if (
+          sustained(
+            `boost-abandon-${team}`,
+            abandoning.length > 0,
+            time,
+            0.8,
+          )
+        ) {
+          pushFinding(
+            "boost_abandonment",
+            time,
+            team,
+            abandoning.map((position) => position.cursor),
+            "Review: coverage left for boost",
+            "A covering player moved toward a full boost while the opponent retained possession.",
+            "high",
+          );
+        }
+      }
+    }
+  }
+
+  for (const track of dataset.players) {
+    let landingTime: number | null = null;
+    let wasAirborne = false;
+    for (let base = 0; base < track.samples.length; base += track.stride) {
+      const time = track.samples[base];
+      const height = track.samples[base + 2] || 0;
+      const speed = track.samples[base + 4] || 0;
+      if (!isReplayTimeLive(dataset, time)) {
+        landingTime = null;
+        wasAirborne = false;
+        continue;
+      }
+      if (height > 300) wasAirborne = true;
+      if (wasAirborne && landingTime === null && height < 70) landingTime = time;
+      if (landingTime !== null && speed >= 900) {
+        const recoverySeconds = time - landingTime;
+        if (recoverySeconds > 2) {
+          pushFinding(
+            "slow_aerial_recovery",
+            landingTime,
+            track.team === 1 ? 1 : 0,
+            [{ track, base }],
+            "Review: slow aerial recovery",
+            `${track.name} needed ${recoverySeconds.toFixed(1)} s after landing to regain rotation speed.`,
+            recoverySeconds >= 3 ? "high" : "medium",
+          );
+        }
+        landingTime = null;
+        wasAirborne = false;
+      } else if (landingTime !== null && time - landingTime > 5) {
+        landingTime = null;
+        wasAirborne = false;
       }
     }
   }
@@ -317,7 +520,7 @@ export function analyzeRotations(
   }
   segments.sort((left, right) => left.start - right.start);
   return {
-    version: 2,
+    version: 4,
     sampleInterval: interval,
     teamSize,
     format,

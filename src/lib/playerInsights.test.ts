@@ -68,6 +68,8 @@ describe("computeBoostProfiles", () => {
     expect(profile.zeroBoostPercent).toBe(25);
     expect(profile.lowBoostPercent).toBe(50);
     expect(profile.fullBoostPercent).toBe(25);
+    expect(profile.lowBoostSeconds).toBeCloseTo(2);
+    expect(profile.boostUsed).toBeCloseTo(0);
     expect(profile.rangePercents).toEqual([50, 0, 25, 25]);
   });
 });
